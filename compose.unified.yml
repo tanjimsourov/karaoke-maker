@@ -1,0 +1,93 @@
+name: karaoke-k2
+services:
+  k2:
+    build:
+      context: .
+      dockerfile: Dockerfile.k2
+      args:
+        K2_LLAMA_REF: b11454
+    restart: unless-stopped
+    init: true
+    env_file: [.env.unified, .env.unified.secret]
+    environment:
+      K2_HOST: 0.0.0.0
+      K2_PORT: '8090'
+      K2_GPU_DEVICE: '1'
+    gpus: all
+    cpus: 7.68
+    mem_limit: 30936000000b
+    memswap_limit: 30936000000b
+    volumes: [k2-models:/models]
+    healthcheck:
+      test: [CMD, curl, -fsS, 'http://127.0.0.1:8090/health']
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 60m
+    stop_grace_period: 30s
+    logging: {driver: 'none'}
+  karaoke:
+    build:
+      context: .
+      dockerfile: Dockerfile.batch-api
+    restart: unless-stopped
+    init: true
+    depends_on:
+      k2: {condition: service_started}
+    env_file: [.env.unified, .env.unified.secret]
+    environment:
+      BATCH_API_HOST: 0.0.0.0
+      BATCH_ALLOWED_HOSTS: localhost,127.0.0.1,karaoke
+      BATCH_ENV_INJECTED: '1'
+      BATCH_GPU_DEVICES: '0,1'
+      BATCH_WORKERS_PER_GPU: '10'
+      BATCH_MAX_FILES: '20'
+      BATCH_PREPARE_MODELS: '1'
+      K2_WAIT_URL: http://k2:8090/health
+      K2_WAIT_SECONDS: '300'
+    gpus: all
+    cpus: 23.36
+    mem_limit: 94097000000b
+    memswap_limit: 94097000000b
+    volumes:
+      - batch-data:/app/batch-data
+      - karaoke-models:/app/models
+      - work:/app/work
+      - reports:/app/reports
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8081/health',timeout=5).close()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60m
+    stop_grace_period: 75s
+    logging: {driver: 'none'}
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.gateway
+    restart: unless-stopped
+    init: true
+    env_file: [.env.unified, .env.unified.secret]
+    environment:
+      KARAOKE_UPSTREAM: karaoke:8081
+      K2_UPSTREAM: k2:8090
+      UNIFIED_HTTPS_PORT: '8443'
+    cpus: 0.5
+    mem_limit: 256000000b
+    ports: ['${HTTPS_EXTERNAL_PORT:-443}:8443']
+    volumes: [tls:/tls]
+    healthcheck:
+      test: [CMD, python, -m, unified.gateway, --check]
+      interval: 15s
+      timeout: 15s
+      retries: 3
+      start_period: 60m
+    logging: {driver: 'none'}
+volumes:
+  k2-models:
+  karaoke-models:
+  batch-data:
+  work:
+  reports:
+  tls:

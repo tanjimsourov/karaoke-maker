@@ -1,0 +1,6 @@
+FROM python:3.11-slim-bookworm
+RUN apt-get update && apt-get install -y --no-install-recommends nginx openssl ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY unified/gateway.py unified/gateway.py
+ENV PYTHONUNBUFFERED=1 UNIFIED_TLS_DIR=/tls UNIFIED_DOCKER_DNS=1
+ENTRYPOINT ["python","-m","unified.gateway"]

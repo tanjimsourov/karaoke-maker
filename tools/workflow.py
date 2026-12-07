@@ -343,7 +343,8 @@ def _scandir_timed(folder, timeout=20.0):
 
 def execute(stage, job, folder, args):
     from audio_cache import scope
-    from stage_metrics import call
+    from stage_metrics import call, optional_call
+    resilient = bool(getattr(args, "resilient_export", False))
     with lock(folder), scope(folder/'decoded'), ExitStack() as workers:
         save(folder/'job.json', job)
         if stage == 'status':
@@ -422,8 +423,8 @@ def execute(stage, job, folder, args):
                     'vocal_reference':digest(cfg['vocal_reference'])})
             if screen_source:
                 from screen_source import timing
-                call(folder,'screen_timing_validation',timing,cfg,folder)
-            else:local.check_timing(cfg, folder)
+                optional_call(folder,'screen_timing_validation',timing,cfg,folder,enabled=resilient)
+            else:optional_call(folder,'timing_validation',local.check_timing,cfg,folder,enabled=resilient)
             if stage == 'align': return
         if stage=='quick-preview':
             from quick_preview import create
@@ -453,15 +454,15 @@ def execute(stage, job, folder, args):
             missing = sorted({c for text in texts for c in text if not c.isspace() and ord(c) not in glyphs})
             if missing: raise ReviewRequired('Set KARAOKE_FONT to a font containing these characters: '+''.join(missing))
             local.require_translation_review(cfg, folder)
-            if not screen_source:local.audit(cfg, folder)
+            if not screen_source:optional_call(folder,'audio_comparison',local.audit,cfg,folder,enabled=resilient)
             if (folder/'preview-validation.json').exists():
                 try: verify_preview(cfg, folder, branding=False)
                 except ReviewRequired: call(folder,'render',render,cfg,folder,preview=True)
             else: call(folder,'render',render,cfg,folder,preview=True)
-            call(folder,'output_branding_verification',check_branding,read(folder/'preview-validation.json')['output'],folder/'branding-output.json')
+            optional_call(folder,'output_branding_verification',check_branding,read(folder/'preview-validation.json')['output'],folder/'branding-output.json',enabled=resilient)
             if getattr(args,'verify_output',False):
                 from delivery_verification import build
-                call(folder,'delivery_verification',build,cfg,folder)
+                optional_call(folder,'delivery_verification',build,cfg,folder,enabled=resilient)
             print('RENDER COMPLETE:' if os.getenv('KARAOKE_SERVER_CONCURRENT')=='1' else 'PREVIEW:', read(folder/'preview-validation.json')['output'], flush=True)
             if not screen_source:print('Audio comparisons:', folder/'audio-quality/review/index.html', flush=True)
             if getattr(args, 'draft_export', False):
@@ -570,6 +571,7 @@ def main():
     p.add_argument('--parallel-stages',action='store_true',help='Overlap isolated background preparation with audio stages; dependencies and reviews remain enforced')
     p.add_argument('--draft-export',action='store_true',help='run only: export an unreviewed DRAFT MP4 without recording lyric approval')
     p.add_argument('--automatic-export',action='store_true',help='run only: export the completed automatic MP4 without a manual approval gate')
+    p.add_argument('--resilient-export',action='store_true',help='automatic export only: continue after optional quality-check errors and record warnings')
     p.add_argument('--verify-output',action='store_true',help='Build source-comparison and delivery review evidence after rendering')
     p.add_argument('--verification-decisions',type=Path,help='Completed per-issue review decisions for approve')
     p.add_argument('--preview-start',type=float,default=0,help='quick-preview: output timeline start, including intro')
@@ -579,6 +581,7 @@ def main():
     p.add_argument('--apply',action='store_true',help='cleanup only: delete the validated job data; otherwise dry run')
     p.add_argument('--keep-work',action='store_true',help='Keep temporary job data after final delivery')
     a, remaining = p.parse_known_args()
+    if a.resilient_export and not a.automatic_export:p.error('--resilient-export requires --automatic-export')
     if a.automatic_export:
         if a.stage!='run' or a.draft_export:p.error('--automatic-export requires run and cannot be combined with --draft-export')
         a.draft_export=True  # Same processing/checks; does not fabricate manual approval.

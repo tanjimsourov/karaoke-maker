@@ -1,26 +1,19 @@
-﻿FROM python:3.11-slim-bookworm
+FROM python:3.11-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 NVIDIA_DRIVER_CAPABILITIES=compute,utility,video
 WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libsndfile1 libgomp1 libgl1 fonts-dejavu-core fonts-liberation ca-certificates git build-essential && rm -rf /var/lib/apt/lists/*
-COPY requirements-zoom.txt requirements-demucs.txt requirements-separation-extra.txt setup.py ./
-RUN python setup.py --check && python -m venv .venv-zoom && python -m venv .venv-demucs \
- && .venv-zoom/bin/pip install --index-url https://download.pytorch.org/whl/cu128 torch==2.8.0 torchaudio==2.8.0 \
- && .venv-demucs/bin/pip install --index-url https://download.pytorch.org/whl/cu128 torch==2.8.0 torchaudio==2.8.0 \
- && .venv-zoom/bin/pip install --extra-index-url https://download.pytorch.org/whl/cu128 -r requirements-zoom.txt \
- && .venv-demucs/bin/pip install --extra-index-url https://download.pytorch.org/whl/cu128 -r requirements-demucs.txt
+COPY requirements-zoom.txt requirements-demucs.txt ./
+COPY tools/library_analysis/requirements.txt tools/library_analysis/requirements.txt
+COPY batch_api/install_dependencies.sh batch_api/install_dependencies.sh
 ENV NLTK_DATA=/opt/nltk_data
-RUN .venv-zoom/bin/python -c "import nltk; nltk.download('punkt', download_dir='/opt/nltk_data', raise_on_error=True); nltk.download('punkt_tab', download_dir='/opt/nltk_data', raise_on_error=True)"
-COPY requirements-cloud.txt ./
-RUN .venv-zoom/bin/pip install -r requirements-cloud.txt && .venv-zoom/bin/pip install fastapi==0.115.12 uvicorn==0.34.2 python-multipart==0.0.20
-COPY .env.example ./
+RUN bash batch_api/install_dependencies.sh
 COPY karaoke.py ./
 COPY tools/ ./tools/
 COPY config/ ./config/
 COPY assets/ ./assets/
-COPY karaoke_api/process_job.py /app/karaoke_api/process_job.py
-COPY batch_api/ /app/batch_api/
-ENV KARAOKE_SERVER_CONTAINER=1 KARAOKE_PROJECT_ROOT=/app KARAOKE_FFMPEG=/usr/bin/ffmpeg KARAOKE_DEMUCS_PYTHON=/app/.venv-demucs/bin/python KARAOKE_WORK_DIR=/app/work KARAOKE_OUTPUT_DIR=/app/out KARAOKE_MODEL_DIR=/app/models HF_HOME=/app/models/huggingface TORCH_HOME=/app/models/torch TMPDIR=/app/tmp XDG_CACHE_HOME=/app/models/cache MPLCONFIGDIR=/app/tmp/matplotlib PYTHONPATH=/app/batch_api:/app/karaoke_api:/app
-RUN useradd --create-home --uid 10001 karaoke && mkdir -p /app/work /app/out /app/reports /app/models /app/tmp /app/batch-data /app/karaoke_api && chown -R karaoke:karaoke /app/work /app/out /app/reports /app/models /app/tmp /app/batch-data /app/batch_api /app/karaoke_api
+COPY batch_api/ ./batch_api/
+RUN useradd --create-home --uid 10001 karaoke && mkdir -p /app/work /app/out /app/reports /app/models /app/tmp /app/batch-data && chown -R karaoke:karaoke /app/work /app/out /app/reports /app/models /app/tmp /app/batch-data && chmod +x /app/batch_api/screen-python.sh
+ENV BATCH_ENV_INJECTED=1 BATCH_API_HOST=0.0.0.0 BATCH_API_DATA=/app/batch-data
 USER karaoke
 EXPOSE 8081
-ENTRYPOINT ["/app/.venv-zoom/bin/uvicorn", "app:app", "--app-dir", "/app/batch_api", "--host", "0.0.0.0", "--port", "8081"]
+ENTRYPOINT ["/bin/bash","/app/batch_api/start.sh"]

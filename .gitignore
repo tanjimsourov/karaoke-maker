@@ -1,22 +1,32 @@
-# Deployment files and non-secret environment settings are intentionally tracked.
-!.env
-!.env.example
-!.env.docker
-!.env.docker.example
-!Dockerfile
-!docker-compose.yml
-!.dockerignore
-# Put credentials in private overrides, never the tracked .env.
-.env.local
-.env.secrets
+# Source, deployment definitions and non-secret configuration are tracked.
+# Do not commit credentials or runtime data. Ignoring does not untrack old files.
+.env
+.env.*
+!.env*.example
+!/.env.unified
 *.pem
 *.key
+*.p12
+*.pfx
+*.api-key
+/config/ftp*.json
+!/config/ftp*.example.json
+/ftp-*.json
+/deployment/gpu-snapshot-*/
+/deployment/h100-hardened/
+**/ftp*.json
+!**/ftp*.example.json
+/server-*.zip
+/*backup*.zip
+
+# Generated files and locally installed dependencies (recreated at startup).
 .venv*/
 node_modules/
 __pycache__/
 *.py[cod]
 .pytest_cache/
-tools/ffmpeg/
+/tools/ffmpeg/
+/nltk_data/
 /inputs/
 /models/
 /work/
@@ -26,6 +36,13 @@ tools/ffmpeg/
 /tmp/
 /delivery/
 /samples/
+/docker-data/
+/batch-data/
+/cloud-runtime/
+/deploy-data/
+/unified-runtime/
+/processed_songs.csv
+/processed_songs.csv.*.tmp
 *.log
 *.part
 *.script-part
@@ -38,19 +55,6 @@ tools/ffmpeg/
 /*.png
 /*.jpg
 /*.jpeg
+# Bundled source media, logos and fonts are required at runtime.
 !assets/**
 !audio-bg-sample/**
-
-/docker-data/
-.env.backup-*
-
-# GPU deployment secrets and persistent runtime
-.env.gpu
-.env.batch-api
-/batch-data/
-cloud-runtime/
-
-config/ftp-gpu.private.json
-
-# GPU rental snapshots contain plaintext FTP credentials (batch_loop.sh) - never track
-deployment/gpu-snapshot-*/

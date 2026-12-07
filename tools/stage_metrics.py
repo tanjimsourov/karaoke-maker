@@ -29,14 +29,18 @@ def call(folder,stage,fn,*args,**kwargs):
     started=time.perf_counter()
     print(f'[START] {stage}',flush=True)
     try:
-        slots=os.environ.get('KARAOKE_CLOUD_GPU_SLOTS')
-        guarded=bool(slots and os.environ.get('KARAOKE_DEVICE')=='cuda' and
-                     stage in ('separation','audio_screening','transcription_or_import','alignment'))
+        separate_render = stage == 'render' and bool(os.environ.get('KARAOKE_CLOUD_RENDER_SLOTS'))
+        slots=os.environ.get('KARAOKE_CLOUD_RENDER_SLOTS' if separate_render else 'KARAOKE_CLOUD_GPU_SLOTS')
+        gpu_stage = stage in ('separation','audio_screening','transcription_or_import','alignment','content_screening','delivery_verification','background_preparation','output_branding_verification')
+        gpu_stage = gpu_stage or (stage == 'render' and os.environ.get('KARAOKE_GUARD_GPU_RENDER')=='1')
+        guarded=bool(slots and os.environ.get('KARAOKE_DEVICE')=='cuda' and gpu_stage)
         if guarded:
             from model_queue import resource_slots
-            gate=resource_slots('cloud-gpu-stage',slots=int(slots))
+            pool=os.environ.get('KARAOKE_CLOUD_RENDER_POOL','cloud-gpu-render') if separate_render else os.environ.get('KARAOKE_CLOUD_GPU_POOL','cloud-gpu-stage')
+            gate=resource_slots(pool,slots=int(slots))
         else:gate=nullcontext()
         with measure(folder,stage),gate:
+            if guarded:gpu_memory_admission(render=separate_render)
             try:result=fn(*args,**kwargs)
             finally:
                 if guarded:
@@ -48,3 +52,46 @@ def call(folder,stage,fn,*args,**kwargs):
         raise
     print(f'[DONE] {stage} ({time.perf_counter()-started:.1f}s)',flush=True)
     return result
+
+
+# These stages report quality, rather than create an artifact required to render.
+# Required separation, source screening, alignment and final integrity are never skipped.
+OPTIONAL_STAGES = frozenset({'timing_validation','screen_timing_validation','audio_comparison',
+                             'output_branding_verification','delivery_verification'})
+
+
+def optional_call(folder, stage, fn, *args, enabled=False, **kwargs):
+    try:
+        return call(folder, stage, fn, *args, **kwargs)
+    except Exception as exc:
+        if not enabled or stage not in OPTIONAL_STAGES:
+            raise
+        # Explicit branding detections are not operational failures. Retain the
+        # original content/branding policy; do not bypass it by pretending a scan passed.
+        if stage == 'output_branding_verification' and (type(exc).__name__ in {'BrandingDetected','ReviewRequired'}):
+            raise
+        row={'stage':stage,'error':str(exc)[:2000],'type':type(exc).__name__,'action':'continued_with_warning'}
+        with (folder/'skipped-stages.jsonl').open('a',encoding='utf-8') as f:
+            f.write(json.dumps(row,ensure_ascii=False)+'\n')
+        print(f'[WARNING] Optional stage {stage} failed; continuing: {exc}',flush=True)
+        return None
+
+
+def gpu_memory_admission(*, render=False):
+    """Wait for memory headroom before launching a heavy CUDA stage.
+
+    CUDA_VISIBLE_DEVICES uses PCI order in API workers. This is an admission
+    check, not a hardware-enforced quota; allocation sizes can still vary.
+    """
+    import subprocess
+    threshold=int(os.getenv('KARAOKE_RENDER_MIN_FREE_MIB' if render else 'KARAOKE_GPU_MIN_FREE_MIB','0'))
+    if not threshold:return
+    device=os.environ.get('CUDA_VISIBLE_DEVICES','').split(',')[0]
+    deadline=time.monotonic()+int(os.getenv('KARAOKE_GPU_WAIT_SECONDS','120'))
+    while True:
+        raw=subprocess.check_output(['nvidia-smi','--query-gpu=pci.bus_id,uuid,memory.free','--format=csv,noheader,nounits'],text=True,timeout=10)
+        rows=sorted([tuple(c.strip() for c in row.split(',')) for row in raw.splitlines() if row.strip()])
+        matching=rows[int(device)] if device.isdigit() else next(row for row in rows if row[1]==device)
+        if int(matching[2])>=threshold:return
+        if time.monotonic()>=deadline:raise RuntimeError('GPU memory admission timeout')
+        time.sleep(2)

@@ -154,3 +154,44 @@ It preserves the final output, original source, scripts, configuration, environm
 and models. It refuses running jobs, links/junctions, unsafe paths, and code/models
 found inside a work folder. Cleaning removes correction/resume history; processing
 again then starts from the original source.
+
+## Unified GPU deployment: two-command cold start
+
+On the dual RTX 5060 Ti Vast.ai PyTorch CUDA instance, clone the repository
+and invoke the root launcher (replace the URL with your repository URL):
+
+```bash
+git clone YOUR_REPOSITORY_URL karaoke-maker
+bash karaoke-maker/start
+```
+
+The first start prompts privately for the shared API key unless
+`UNIFIED_API_KEY` is already supplied through the environment. It writes a
+mode-0600 `.env.unified.secret` on the instance, not into Git. Subsequent starts
+reuse that file. The installer builds and starts Compose when a Docker daemon is
+available, or installs into the existing Vast container without nested Docker.
+The required CUDA-enabled host, public-port mapping, network access, and model
+availability still apply. Trust the generated public CA on API clients; never
+copy the private certificate keys.
+
+The `.env.unified` file contains the non-secret runtime defaults. The two GPU
+workers each maintain 10 song workflow workers, with a global 20-job admission
+limit. GPU 0 has up to two heavy-model stages and two NVENC rendering slots;
+GPU 1 has one heavy-model stage and one NVENC rendering slot alongside K2.
+Memory admission checks gate the separate pools. These are upper bounds and
+can overlap when sufficient memory and queued work are available; they are
+not a guarantee of simultaneous CUDA operations or VRAM reservations.
+
+The 24% K2 and 73% karaoke CPU/RAM budgets remain configured, reserving 3%.
+K2 targets 24% of aggregate GPU memory at model fit time, preserves Q6_K and
+high reasoning, and does not silently reduce its configured fit budget if
+available memory is insufficient. GPU compute/VRAM utilization is best-effort,
+not an enforceable fractional quota. Native hard CPU/RAM limits require
+writable delegated cgroups; otherwise the CPU affinity fallback applies.
+No synthetic requests or workloads are generated simply to keep idle hardware busy.
+
+`.gitignore` and `.dockerignore` retain source, non-secret environment defaults,
+bundled assets and deployment scripts, but exclude private configuration,
+model weights, local completion CSV, and generated runtime files. If a secret
+was tracked previously, ignoring it alone does not remove it from Git history.
+Remove such files from the index and rotate exposed credentials before pushing.

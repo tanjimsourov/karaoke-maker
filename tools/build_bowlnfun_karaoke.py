@@ -694,6 +694,8 @@ if args.video_bitrate is not None:
     encoding = ['-c:v',args.encoder,'-preset',args.preset if args.encoder=='libx264' else 'p4'] + bitrate_args(range_end-range_start,args.video_bitrate)
 else:
     encoding += constrained_args(range_end-range_start)
+if args.encoder == 'h264_nvenc':
+    encoding += ['-gpu','0']
 if args.branding_plan:
     from inline_branding import filters
     cleanup = filters(background,args.branding_plan)
@@ -708,7 +710,7 @@ command = [
 ]
 print("rendering", output_mp4)
 subprocess.run(command, check=True, cwd=song_dir)
-enforce(staged_mp4)
+enforce(staged_mp4, encoder=args.encoder)
 subprocess.run([str(FFMPEG), '-v', 'error', '-i', str(staged_mp4), '-f', 'null', '-'], check=True)
 with staged_mp4.open('rb') as src, output_mp4.open('xb') as dst:
     import shutil

@@ -20,8 +20,10 @@ def constrained_args(duration, audio_bps=192000):
     rate=video_budget(duration,audio_bps)
     return ['-maxrate',str(rate),'-bufsize',str(rate)]
 
-def enforce(path):
+def enforce(path, encoder="libx264"):
     """Only oversized renders need a second encode; retain processed audio packets."""
+    if encoder not in {'libx264','h264_nvenc'}:raise ValueError('Unsupported encoder')
+    encoding = ['-c:v','h264_nvenc','-gpu','0','-preset','p4','-rc','vbr'] if encoder=='h264_nvenc' else ['-c:v','libx264','-preset','fast']
     path=Path(path)
     if path.stat().st_size <= MAX_BYTES:return
     from render_round_compact_batch import audio_hash
@@ -37,7 +39,7 @@ def enforce(path):
     for attempt in range(2):
         print(f'[SIZE] Compressing to <=100 MB, attempt {attempt+1}',flush=True)
         subprocess.run([str(FFMPEG),'-hide_banner','-nostdin','-y','-i',str(path),
-            '-map','0:v:0','-map','0:a:0','-c:v','libx264','-preset','fast',
+            '-map','0:v:0','-map','0:a:0',*encoding,
             '-threads','4','-b:v',str(rate),'-maxrate',str(rate),'-bufsize',str(rate),
             '-pix_fmt','yuv420p','-c:a','copy','-map_metadata','0','-movflags','+faststart',str(target)],check=True)
         if target.stat().st_size <= MAX_BYTES:break

@@ -1,0 +1,14 @@
+FROM nvidia/cuda:12.8.1-devel-ubuntu22.04 AS build
+RUN apt-get update && apt-get install -y --no-install-recommends git cmake build-essential ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY unified/build_k2.sh unified/build_k2.sh
+ARG K2_LLAMA_REF=b11454
+RUN K2_LLAMA_REF=$K2_LLAMA_REF K2_LLAMA_SOURCE=/opt/llama bash unified/build_k2.sh
+FROM nvidia/cuda:12.8.1-runtime-ubuntu22.04
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates libgomp1 && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY --from=build /opt/llama/build/bin/ /opt/llama/bin/
+COPY unified/k2_start.sh unified/k2_start.sh
+ENV LD_LIBRARY_PATH=/opt/llama/bin:/usr/local/cuda/lib64 K2_LLAMA_SERVER=/opt/llama/bin/llama-server K2_MODEL_DIR=/models
+ENV NVIDIA_DRIVER_CAPABILITIES=compute,utility K2_HOST=0.0.0.0
+ENTRYPOINT ["bash","unified/k2_start.sh"]

@@ -1,4 +1,4 @@
-﻿services:
+services:
   karaoke-batch-api:
     build:
       context: .
@@ -7,21 +7,30 @@
     init: true
     restart: unless-stopped
     gpus: all
+    cpus: ${BATCH_CPU_LIMIT:-30.72}
+    mem_limit: ${BATCH_RAM_LIMIT:-123000000000b}
     ports:
       - "${BATCH_API_BIND:-127.0.0.1}:8081:8081"
     env_file: .env.batch-api
-    environment:
-      BATCH_API_DATA: /app/batch-data
-      KARAOKE_SERVER_THREADS: "${KARAOKE_SERVER_THREADS:-2}"
-      KARAOKE_LANGUAGE: "${KARAOKE_LANGUAGE:-da}"
     volumes:
-      - ${BATCH_DATA_DIR:-./batch-data}:/app/batch-data
-      - ${BATCH_MODEL_DIR:-./docker-data/models}:/app/models
-      - ${BATCH_WORK_DIR:-./docker-data/batch-work}:/app/work
-      - ${BATCH_OUTPUT_DIR:-./docker-data/batch-output}:/app/out
+      - batch-data:/app/batch-data
+      - models:/app/models
+      - work:/app/work
+      - reports:/app/reports
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8081/health', timeout=5).close()"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30m
+    stop_grace_period: 60s
     security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     logging:
       driver: local
       options: {max-size: "20m", max-file: "3"}
-
+volumes:
+  batch-data:
+  models:
+  work:
+  reports:

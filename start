@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Cold-clone launcher: run from any directory. Never echo or commit the API key.
+set -euo pipefail
+cd "$(dirname "$0")"
+secret=.env.unified.secret
+pattern='^[A-Za-z0-9@%_+=.!~-]{12,256}$'
+if [[ -L "$secret" ]]; then
+  echo 'Refusing a symlink for the private API key file.' >&2; exit 1
+fi
+if [[ ! -f "$secret" ]]; then
+  key=${UNIFIED_API_KEY:-}
+  if [[ -z "$key" ]]; then
+    if ! { read -r -s -p 'Enter your shared API key (hidden): ' key </dev/tty; }; then
+      echo 'Set UNIFIED_API_KEY for non-interactive startup.' >&2; exit 1
+    fi
+    printf '\n' >&2
+  fi
+  if [[ ! "$key" =~ $pattern || "$key" == replace-with-a-long-private-token ]]; then
+    echo 'API key must contain 12-256 safe ASCII characters, not the example value.' >&2; exit 1
+  fi
+  (umask 077; set -o noclobber; printf 'UNIFIED_API_KEY=%s\n' "$key" > "$secret")
+  unset key
+fi
+chmod 600 "$secret"
+key=$(sed -n 's/^UNIFIED_API_KEY=//p' "$secret")
+if [[ ! "$key" =~ $pattern || "$key" == replace-with-a-long-private-token ]]; then
+  echo 'Private API key file must contain one valid UNIFIED_API_KEY entry.' >&2; exit 1
+fi
+unset key UNIFIED_API_KEY
+exec bash install_unified.sh

@@ -17,6 +17,7 @@ from project_runtime import ROOT, MODELS, DEMUCSPY, child_env
 def worker(name):
     if name == 'demucs':
         from demucs.pretrained import get_model
+        get_model('htdemucs')
         get_model('htdemucs_ft')
     elif name in ('whisper', 'asr'):
         from faster_whisper import WhisperModel
@@ -60,6 +61,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--worker', choices=names)
     parser.add_argument('--offline',action='store_true',help='Verify cached models without network downloads')
+    parser.add_argument('--no-freeze',action='store_true',help='Do not write environment metadata in the source tree')
+    parser.add_argument('--standard-only',action='store_true',help='Skip optional UVR model')
     args = parser.parse_args()
     if args.offline:
         os.environ.update(KARAOKE_ALLOW_MODEL_DOWNLOAD='0',HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1')
@@ -68,7 +71,7 @@ def main():
         return
     MODELS.mkdir(parents=True, exist_ok=True)
     report = {}
-    for name in names:
+    for name in (names[:-1] if args.standard_only else names):
         print('Preparing', name, flush=True)
         command = [str(DEMUCSPY) if name == 'demucs' else sys.executable,
                    str(Path(__file__).resolve()), '--worker', name]
@@ -80,9 +83,10 @@ def main():
         (MODELS/'preparation.json').write_text(json.dumps(report, indent=2))
         if result.returncode:
             raise SystemExit(result.returncode)
-    for name, python in [('zoom', sys.executable), ('demucs', str(DEMUCSPY))]:
-        with (ROOT/'config'/('environment-'+name+'.freeze.txt')).open('w') as out:
-            subprocess.run([python, '-m', 'pip', 'freeze'], check=True, stdout=out)
+    if not args.no_freeze:
+        for name, python in [('zoom', sys.executable), ('demucs', str(DEMUCSPY))]:
+            with (ROOT/'config'/('environment-'+name+'.freeze.txt')).open('w') as out:
+                subprocess.run([python, '-m', 'pip', 'freeze'], check=True, stdout=out)
     print('All English-song models downloaded and loaded successfully.', flush=True)
 
 

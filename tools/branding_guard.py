@@ -72,7 +72,7 @@ def scan(video,report_path,interval=1.0,width=1280,engine=None):
                 if prior['hits']:raise BrandingDetected(f'Source branding remains; see {report_path}')
                 return prior
         from model_queue import resource_slots
-        slots=8
+        slots=int(os.environ.get('KARAOKE_OCR_WORKERS','2'))
 
         with resource_slots('ocr',slots):
             return _scan(video,report_path,interval,width,None)

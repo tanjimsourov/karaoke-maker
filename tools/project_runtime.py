@@ -25,7 +25,8 @@ def load_env(path=None):
         os.environ.setdefault(key.strip(), value)
 
 
-load_env()
+if os.environ.get("KARAOKE_SKIP_DOTENV") != "1":
+    load_env()
 
 
 def path_setting(name, default):
