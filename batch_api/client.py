@@ -261,7 +261,7 @@ def completion_name(source, base):
 
 
 def process_folders(folders,settings):
-    """Discover all direct children first; one shared 20-task pool across both folders."""
+    """Discover all direct children first; one bounded task pool across both folders."""
     jobs=[];failed=False
     suffix='.mp3' if settings['source_type']=='mp3' else '.mp4'
     seen_folders=set()
@@ -292,17 +292,45 @@ def process_folders(folders,settings):
     if not jobs:
         print(f'No {suffix} files found in configured folders.');return 0
     print(f'[BATCH] {len(jobs)} songs; at most {settings["parallel"]} in flight',flush=True)
+    benchmark=settings.get('benchmark_report')
+    started=time.monotonic()
+    prior={}
+    rows=[]
+    if benchmark:
+        for source,out in jobs:
+            key=hashlib.sha256(source.name.casefold().encode()).hexdigest()
+            prior[source]={'existing_output':(out/(source.stem+'_Karaoke.mp4')).exists(),
+                           'existing_state':(out/'.karaoke-state'/(key+'.json')).exists()}
     with ThreadPoolExecutor(max_workers=settings['parallel']) as pool:
         futures={pool.submit(run_file,source,out,settings):source for source,out in jobs}
         for future in as_completed(futures):
+            source=futures[future]
+            ok=False
             try:
                 if future.result():
                     # Success means the local output was verified AND the
                     # server acknowledged its cleanup. No failed song is logged.
-                    record_completed(ledger,completion_name(futures[future],base))
+                    record_completed(ledger,completion_name(source,base))
+                    ok=True
                 else:failed=True
             except Exception as exc:
-                print(f'[FAILED] {futures[future]}: {exc}',file=sys.stderr,flush=True);failed=True
+                print(f'[FAILED] {source}: {exc}',file=sys.stderr,flush=True);failed=True
+            if benchmark:
+                rows.append({'song':completion_name(source,base),'delivered':ok,
+                             'batch_elapsed_seconds':round(time.monotonic()-started,3),**prior[source]})
+    elapsed=time.monotonic()-started
+    if benchmark:
+        delivered=sum(row['delivered'] for row in rows)
+        fresh=sum(row['delivered'] and not (row['existing_output'] or row['existing_state']) for row in rows)
+        all_fresh=(len(rows)==32 and fresh==32)
+        report={'input_songs':len(jobs),'verified_deliveries':delivered,
+                'deliveries_without_prior_local_state':fresh,'wall_seconds':round(elapsed,3),
+                'fresh_delivery_rate_per_hour':round(fresh*3600/max(elapsed,.001),2),
+                'target_seconds':2700,'target_32_fresh_deliveries_met':all_fresh and elapsed<=2700,
+                'note':'Client wall time includes upload, queue, conversion, download and acknowledgement. No prior local state does not prove uncached server inference.',
+                'songs':rows}
+        save_state(Path(benchmark),report)
+        print(f'[BENCHMARK] {delivered}/{len(jobs)} verified deliveries in {elapsed:.1f}s; report: {benchmark}',flush=True)
     return int(failed)
 
 
@@ -318,6 +346,7 @@ def main(argv=None):
     p.add_argument('--poll-seconds',type=float,default=3)
     p.add_argument('--timeout-seconds',type=int,default=86400)
     p.add_argument('--retry-failed',action='store_true')
+    p.add_argument('--benchmark-report',type=Path,help='Write local wall-time and verified delivery metrics (no credentials)')
     p.add_argument('--allow-http',action='store_true',help='Explicitly allow insecure non-loopback HTTP; use only trusted networks')
     a=p.parse_args(argv)
     if not API_TOKEN:p.error('Set KARAOKE_BATCH_TOKEN or copy the private .env.unified.secret into the project root')

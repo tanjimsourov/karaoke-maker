@@ -122,3 +122,26 @@ def test_unused_vast_port_is_selected():
     assert choose_port(8443,mapping,lambda port:True)==10200
     assert choose_port(8443,mapping,lambda port:port==10100)==10100
     with pytest.raises(RuntimeError):choose_port(8443,mapping,lambda port:False)
+
+
+def test_profile_uses_two_guarded_gpu_stages_and_three_render_threads():
+    cfg=dict(line.split('=',1) for line in (ROOT/'.env.unified').read_text().splitlines() if line and not line.startswith('#'))
+    assert cfg['BATCH_GPU_STAGE_SLOTS']=='0:2'
+    assert cfg['KARAOKE_RENDER_THREADS']=='3'
+    assert cfg['CONTENT_FLAG_ACTION']=='blur'
+    assert cfg['CONTENT_BLUR_FALLBACK']=='neutral'
+    assert cfg['KARAOKE_GPU_SCREEN_MIN_FREE_MIB']=='9216'
+
+
+def test_resource_affinity_can_use_fractional_cpu_budget(monkeypatch):
+    monkeypatch.setenv('UNIFIED_CPU_BUDGET','6')
+    monkeypatch.setenv('UNIFIED_RAM_BYTES','32000000000')
+    ample=plan(range(48))
+    assert len(ample['karaoke']['affinity'])==5
+    assert ample['karaoke']['cpu']==4.38
+    assert ample['karaoke']['memory']==23360000000
+    narrow=plan(range(6))
+    assert len(narrow['karaoke']['affinity'])==4
+    assert len(narrow['k2']['affinity'])==2
+    assert not set(narrow['karaoke']['affinity']) & set(narrow['k2']['affinity'])
+    assert not set(narrow['karaoke']['affinity']) & set(narrow['reserve']['affinity'])

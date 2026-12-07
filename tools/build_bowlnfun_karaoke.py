@@ -709,7 +709,9 @@ command = [
     "-c:a", "aac", "-b:a", "192k", '-map_metadata', '-1', *metadata, "-movflags", "+faststart", str(staged_mp4),
 ]
 print("rendering", output_mp4)
-subprocess.run(command, check=True, cwd=song_dir)
+from render_accel import render as render_with_acceleration
+render_with_acceleration(command, staged_mp4, song_dir, background=background,
+                         width=W, height=H, video=background_is_video)
 enforce(staged_mp4, encoder=args.encoder)
 subprocess.run([str(FFMPEG), '-v', 'error', '-i', str(staged_mp4), '-f', 'null', '-'], check=True)
 with staged_mp4.open('rb') as src, output_mp4.open('xb') as dst:

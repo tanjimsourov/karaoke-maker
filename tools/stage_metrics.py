@@ -31,8 +31,15 @@ def call(folder,stage,fn,*args,**kwargs):
     try:
         separate_render = stage == 'render' and bool(os.environ.get('KARAOKE_CLOUD_RENDER_SLOTS'))
         slots=os.environ.get('KARAOKE_CLOUD_RENDER_SLOTS' if separate_render else 'KARAOKE_CLOUD_GPU_SLOTS')
-        gpu_stage = stage in ('separation','audio_screening','transcription_or_import','alignment','content_screening','delivery_verification','background_preparation','output_branding_verification')
+        # Current branding OCR uses CPU ONNX Runtime and its own OCR pool.
+        # Do not reserve scarce CUDA slots for CPU decoding, masks or OCR.
+        gpu_stage = stage in ('separation','audio_screening','transcription_or_import','alignment','content_screening','delivery_verification')
         gpu_stage = gpu_stage or (stage == 'render' and os.environ.get('KARAOKE_GUARD_GPU_RENDER')=='1')
+        # Server screening acquires the same pool around actual detector invocations
+        # only, after obtaining its exclusive scanner lock. Do not reserve a
+        # GPU slot for lock wait or CPU remediation.
+        if stage == 'content_screening' and os.environ.get('KARAOKE_SERVER_CONCURRENT')=='1':
+            gpu_stage = False
         cpu_render = separate_render and os.environ.get('CLOUD_ENCODER')=='libx264'
         guarded=bool(slots and (cpu_render or (os.environ.get('KARAOKE_DEVICE')=='cuda' and gpu_stage)))
         if guarded:
@@ -78,7 +85,7 @@ def optional_call(folder, stage, fn, *args, enabled=False, **kwargs):
         return None
 
 
-def gpu_memory_admission(*, render=False):
+def gpu_memory_admission(*, render=False, min_free_mib=None):
     """Wait for memory headroom before launching a heavy CUDA stage.
 
     CUDA_VISIBLE_DEVICES uses PCI order in API workers. This is an admission
@@ -86,6 +93,7 @@ def gpu_memory_admission(*, render=False):
     """
     import subprocess
     threshold=int(os.getenv('KARAOKE_RENDER_MIN_FREE_MIB' if render else 'KARAOKE_GPU_MIN_FREE_MIB','0'))
+    if min_free_mib is not None: threshold=max(threshold,int(min_free_mib))
     if not threshold:return
     device=os.environ.get('CUDA_VISIBLE_DEVICES','').split(',')[0]
     deadline=time.monotonic()+int(os.getenv('KARAOKE_GPU_WAIT_SECONDS','120'))

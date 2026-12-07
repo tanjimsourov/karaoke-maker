@@ -81,6 +81,9 @@ def worker_environment(work: Path, config: dict) -> dict:
     device_key = hashlib.sha256(gpu.encode()).hexdigest()[:12]
     encoder = _encoder({**os.environ, 'CUDA_VISIBLE_DEVICES': gpu})
     render_threads = os.environ.get('KARAOKE_RENDER_THREADS', threads)
+    filter_threads = os.environ.get('KARAOKE_RENDER_FILTER_THREADS', threads)
+    if not filter_threads.isdigit() or not 1 <= int(filter_threads) <= 64:
+        raise ValueError('KARAOKE_RENDER_FILTER_THREADS must be 1..64')
     if not render_threads.isdigit() or not 1 <= int(render_threads) <= 64:
         raise ValueError('KARAOKE_RENDER_THREADS must be 1..64')
     for name in ('exports', 'jobs', 'render', 'tmp'):
@@ -111,10 +114,12 @@ def worker_environment(work: Path, config: dict) -> dict:
            'KARAOKE_CLOUD_GPU_SLOTS': _gpu_slots('BATCH_GPU_STAGE_SLOTS', gpu),
            'KARAOKE_CLOUD_GPU_POOL': 'gpu-' + device_key,
            'KARAOKE_GUARD_GPU_RENDER': '1' if encoder == 'h264_nvenc' else '0',
-           'KARAOKE_FFMPEG_THREADS': render_threads, 'KARAOKE_FFMPEG_FILTER_THREADS': threads,
+           'KARAOKE_FFMPEG_THREADS': render_threads, 'KARAOKE_FFMPEG_FILTER_THREADS': filter_threads,
            'OMP_NUM_THREADS': threads, 'MKL_NUM_THREADS': threads,
            'OPENBLAS_NUM_THREADS': threads, 'NUMEXPR_NUM_THREADS': threads,
-           'CONTENT_FLAG_ACTION': os.environ.get('CONTENT_FLAG_ACTION', 'block')}
+           'CONTENT_FLAG_ACTION': os.environ.get('CONTENT_FLAG_ACTION', 'blur'),
+           'CONTENT_BLUR_FALLBACK': os.environ.get('CONTENT_BLUR_FALLBACK', 'neutral'),
+           'KARAOKE_VIDEO_ACCEL': os.environ.get('KARAOKE_VIDEO_ACCEL', 'auto')}
     if encoder == 'libx264':
         cpu_slots = os.environ.get('BATCH_CPU_RENDER_SLOTS', '1')
         if not cpu_slots.isdigit() or not 1 <= int(cpu_slots) <= 6:

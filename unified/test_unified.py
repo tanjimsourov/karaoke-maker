@@ -13,9 +13,9 @@ def test_resource_split_and_affinity():
     p = plan(list(range(128)))
     assert p['k2']['cpu'] == 7.68 and p['karaoke']['cpu'] == 23.36
     assert p['k2']['memory'] == 30936000000 and p['karaoke']['memory'] == 94097000000
-    assert len(p['k2']['affinity']) == 8 and len(p['karaoke']['affinity']) == 23
+    assert len(p['k2']['affinity']) == 8 and len(p['karaoke']['affinity']) == 24
     assert not set(p['k2']['affinity']) & set(p['karaoke']['affinity'])
-    assert p['reserve']['affinity'] == [31]
+    assert p['reserve']['affinity'] == [32]
 
 
 def test_gateway_routes_and_no_cleartext_secret_file(tmp_path):

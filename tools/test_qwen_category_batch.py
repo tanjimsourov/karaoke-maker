@@ -41,7 +41,7 @@ class CategoryBatchTests(unittest.TestCase):
         self.assertEqual([x['category'] for x in result], [tuple(VIOLENCE_PROMPTS)[1]])
 
     def test_missing_answer_fails_closed(self):
-        with self.assertRaisesRegex(RuntimeError, 'incomplete category batch'):
+        with self.assertRaisesRegex(RuntimeError, 'incomplete frame/category batch'):
             self.run_batch(['no'])
 
     def test_unclear_answer_is_not_silently_safe(self):

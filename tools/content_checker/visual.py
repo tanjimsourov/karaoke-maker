@@ -10,9 +10,9 @@ decoder-reported timestamp; missing/imprecise timestamps make coverage partial.
 """
 from __future__ import annotations
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
-
-import hashlib
+import sys
 import math
 from pathlib import Path
 
@@ -165,9 +165,9 @@ def _yes_no_answer(generated, category):
 
 
 class TransformersQwenViolenceAdapter:
-    """Single-frame visible-violence triage on one explicitly selected GPU.
+    """Visible-violence triage on one explicitly selected GPU.
 
-    Categories for one frame are evaluated in one GPU batch. No automatic CPU
+    Frame/category pairs can share a bounded GPU batch. No automatic CPU
     offload, no remote code and no model download are permitted in this adapter.
     """
     name = "qwen2_5_vl_visible_violence"
@@ -220,51 +220,58 @@ class TransformersQwenViolenceAdapter:
             device_map={"": str(self.device)}, low_cpu_mem_usage=True,
             **load_options,
         ).eval()
+        # Greedy classification does not use sampling temperature. Set the
+        # neutral value once, instead of emitting a warning on every batch.
+        self.model.generation_config.temperature = 1.0
         if any(p.device != self.device for p in self.model.parameters()):
             raise RuntimeError("Qwen parameters are not entirely on the requested GPU")
 
     def predict(self, frame_bgr):
+        return self.predict_many([frame_bgr])[0]
+
+    def predict_many(self, frames):
+        """One generate call for a small group; each answer maps to its own frame."""
         import cv2
         import torch
         from PIL import Image
-        image = Image.fromarray(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB))
-        # Bound the host image too; the processor applies its exact pixel limits.
-        area = image.width * image.height
-        if area > self.max_pixels:
-            scale = math.sqrt(self.max_pixels / area)
-            image = image.resize((max(1, int(image.width * scale)),
-                                  max(1, int(image.height * scale))),
-                                 Image.Resampling.LANCZOS)
-        prompts = []
+        if not 1 <= len(frames) <= 4:
+            raise ValueError("Qwen frame batch must contain 1..4 frames")
+        category_prompts = []
         for category in self.categories:
             messages = [{"role": "user", "content": [
                 {"type": "image"},
                 {"type": "text", "text": VIOLENCE_PROMPTS[category]},
             ]}]
-            prompt = self.processor.apply_chat_template(
-                messages, tokenize=False, add_generation_prompt=True)
-            prompts.append(prompt)
-        inputs = self.processor(text=prompts, images=[image] * len(prompts),
+            category_prompts.append(self.processor.apply_chat_template(
+                messages, tokenize=False, add_generation_prompt=True))
+        images = []
+        for frame_bgr in frames:
+            image = Image.fromarray(cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB))
+            area = image.width * image.height
+            if area > self.max_pixels:
+                scale = math.sqrt(self.max_pixels / area)
+                image = image.resize((max(1, int(image.width * scale)),
+                                      max(1, int(image.height * scale))),
+                                     Image.Resampling.LANCZOS)
+            images.extend([image] * len(category_prompts))
+        inputs = self.processor(text=category_prompts * len(frames), images=images,
                                 padding=True, return_tensors="pt").to(self.device)
         with torch.inference_mode():
             generated = self.model.generate(
                 **inputs, max_new_tokens=self.max_new_tokens,
                 do_sample=False, num_beams=1, use_cache=True,
             )
-        # Each row has the same padded prompt width; parse only new tokens.
         trimmed = generated[:, inputs["input_ids"].shape[1]:]
         answers = self.processor.batch_decode(
-            trimmed, skip_special_tokens=True,
-            clean_up_tokenization_spaces=False,
-        )
-        if len(answers) != len(self.categories):
-            raise RuntimeError("Qwen returned an incomplete category batch")
-        del inputs, generated, trimmed
-        output = []
-        for category, answer in zip(self.categories, answers):
-            positive = _yes_no_answer(answer, category)
-            if positive:
-                output.append({
+            trimmed, skip_special_tokens=True, clean_up_tokenization_spaces=False)
+        if len(answers) != len(frames) * len(self.categories):
+            raise RuntimeError("Qwen returned an incomplete frame/category batch")
+        output = [[] for _ in frames]
+        for index, answer in enumerate(answers):
+            frame_index, category_index = divmod(index, len(self.categories))
+            category = self.categories[category_index]
+            if _yes_no_answer(answer, category):
+                output[frame_index].append({
                     "category": category, "label": "possible_" + category,
                     "score": None, "score_type": "categorical_model_answer",
                 })
@@ -341,11 +348,17 @@ class VisualAnalyzer:
         prediction_cache=OrderedDict()
         cache_identical=self.cfg.get('cache_identical_frames',True)
         if type(cache_identical) is not bool:raise ValueError('cache_identical_frames must be boolean')
+        batch_frames = self.cfg.get('inference_batch_frames', 1)
+        if type(batch_frames) is not int or not 1 <= batch_frames <= 4:
+            raise ValueError('inference_batch_frames must be an integer in 1..4')
         detector_errors = {d.name: 0 for d in self.detectors}
+        batch_disabled = set()
         report = {
             "status": "complete", "planned_count": int(planned_count),
             "scheduled_count": len(times), "decoded_count": 0,
             "prediction_cache_hits": 0, "inference_calls": 0,
+            "model_invocations": 0, "batch_fallbacks": 0,
+            "inference_batch_frames": batch_frames,
             "budget_limited": bool(budget_limited),
             "windows": windows or [], "samples": samples, "errors": errors,
             "detector_errors": detector_errors,
@@ -372,20 +385,23 @@ class VisualAnalyzer:
         tolerance = float(self.cfg.get("timestamp_tolerance_seconds", 0.5))
         if math.isfinite(fps) and fps > 0:
             tolerance = max(tolerance, 2.0 / fps)
-        try:
-            for requested in times:
+        def decode_batch(requests):
+            # The capture is touched by exactly one thread at a time. Preserve
+            # original seeks, timestamps and coverage, including failed frames.
+            decoded = []
+            for requested in requests:
                 seek_ok = bool(cap.set(cv2.CAP_PROP_POS_MSEC, requested * 1000))
                 ok, frame = cap.read()
                 sample = {"requested_timestamp_s": requested,
                           "actual_timestamp_s": None, "decoded": bool(ok),
                           "timestamp_verified": False}
-                samples.append(sample)
+                issues = []
                 if not seek_ok:
-                    errors.append({"type": "seek_failed", "requested_s": requested})
+                    issues.append({"type": "seek_failed", "requested_s": requested})
                 if not ok or frame is None or frame.size == 0:
-                    errors.append({"type": "frame_read_failed", "requested_s": requested})
+                    issues.append({"type": "frame_read_failed", "requested_s": requested})
+                    decoded.append((sample, issues, None, requested, None))
                     continue
-                report["decoded_count"] += 1
                 actual = float(cap.get(cv2.CAP_PROP_POS_MSEC)) / 1000.0
                 usable = math.isfinite(actual) and actual >= 0.0 and actual <= duration + tolerance
                 if usable:
@@ -393,41 +409,119 @@ class VisualAnalyzer:
                 verified = usable and abs(actual - requested) <= tolerance and seek_ok
                 sample["timestamp_verified"] = bool(verified)
                 if not verified:
-                    errors.append({"type": "timestamp_unverified", "requested_s": requested,
+                    issues.append({"type": "timestamp_unverified", "requested_s": requested,
                                    "actual_s": sample["actual_timestamp_s"]})
-                timestamp = actual if usable else requested
-                frame_key=(tuple(frame.shape),str(frame.dtype),hashlib.sha256(frame.tobytes()).digest()) if cache_identical else None
-                for detector in self.detectors:
+                key = ((tuple(frame.shape), str(frame.dtype), hashlib.sha256(frame.tobytes()).digest())
+                       if cache_identical else None)
+                decoded.append((sample, issues, frame, actual if usable else requested, key))
+            return decoded
+
+        def validate(detector, hits):
+            if not isinstance(hits, list):
+                raise TypeError("Detector output must be a list")
+            result = []
+            for hit in hits:
+                finding = dict(hit)
+                if finding.get("category") not in detector.categories:
+                    raise ValueError("Detector returned an unexpected category")
+                result.append(finding)
+            return result
+
+        def inspect_batch(decoded):
+            # De-duplicate frames before inference, then restore every timestamp.
+            # Each detector retains independent success/error accounting.
+            values = [[] for _ in decoded]
+            for sample, issues, frame, _, _ in decoded:
+                samples.append(sample)
+                errors.extend(issues)
+                if frame is not None:
+                    report["decoded_count"] += 1
+            for detector in self.detectors:
+                pending = OrderedDict()
+                for i, (_, _, frame, _, key) in enumerate(decoded):
+                    if frame is None:
+                        continue
+                    cache_key = (id(detector), key) if cache_identical else (id(detector), i)
+                    if cache_identical and cache_key in prediction_cache:
+                        hits = prediction_cache.pop(cache_key)
+                        prediction_cache[cache_key] = hits
+                        report['prediction_cache_hits'] += 1
+                        values[i].append((detector, hits))
+                    else:
+                        if cache_key not in pending:
+                            pending[cache_key] = (frame, [])
+                        pending[cache_key][1].append(i)
+                keys = list(pending)
+                predictions = None
+                if len(keys) > 1 and id(detector) not in batch_disabled and callable(getattr(detector, 'predict_many', None)):
+                    report['model_invocations'] += 1
                     try:
-                        key=(id(detector),frame_key)
-                        if cache_identical and key in prediction_cache:
-                            hits=prediction_cache.pop(key);prediction_cache[key]=hits
-                            report['prediction_cache_hits']+=1
-                        else:
-                            hits = detector.predict(frame)
-                            report['inference_calls']+=1
-                        if not isinstance(hits, list):
-                            raise TypeError("Detector output must be a list")
-                        for hit in hits:
-                            finding = dict(hit)
-                            if finding.get("category") not in detector.categories:
-                                raise ValueError("Detector returned an unexpected category")
-                            finding.update({
-                                "timestamp_s": round(timestamp, 6),
-                                "requested_timestamp_s": requested,
-                                "actual_timestamp_s": sample["actual_timestamp_s"],
-                                "timestamp_verified": bool(verified),
-                                "pass": pass_number, "detector_id": detector.name,
-                                "model_revision": str(getattr(detector, "revision", "test")),
-                            })
-                            findings.append(finding)
-                        if cache_identical:
-                            prediction_cache[key]=[dict(hit) for hit in hits]
-                            if len(prediction_cache)>64:prediction_cache.popitem(last=False)
+                        rows = detector.predict_many([pending[k][0] for k in keys])
+                        if not isinstance(rows, list) or len(rows) != len(keys):
+                            raise RuntimeError('Detector returned an incomplete frame batch')
+                        predictions = [validate(detector, hits) for hits in rows]
                     except Exception as exc:
-                        detector_errors[detector.name] += 1
-                        errors.append({"type": "detector_failed", "detector": detector.name,
-                                       "requested_s": requested, "message": str(exc)[:300]})
+                        # Do not lose screening coverage on an OOM or malformed
+                        # batched answer. Retry every frame independently.
+                        print(f'[SCREEN] {detector.name} batch failed; using single frames: {exc}', flush=True)
+                        batch_disabled.add(id(detector))
+                        report['batch_fallbacks'] += 1
+                    if predictions is None:
+                        # Outside the exception handler: failed tensor locals
+                        # can be reclaimed before the smaller inference call.
+                        torch = sys.modules.get('torch')
+                        if torch is not None and torch.cuda.is_initialized():
+                            torch.cuda.empty_cache()
+                for index, key in enumerate(keys):
+                    frame, indexes = pending[key]
+                    try:
+                        if predictions is None:
+                            report['model_invocations'] += 1
+                            hits = validate(detector, detector.predict(frame))
+                        else:
+                            hits = predictions[index]
+                        report['inference_calls'] += 1
+                        if cache_identical:
+                            prediction_cache[key] = hits
+                            if len(prediction_cache) > 64:
+                                prediction_cache.popitem(last=False)
+                            report['prediction_cache_hits'] += len(indexes) - 1
+                        for i in indexes:
+                            values[i].append((detector, hits))
+                    except Exception as exc:
+                        for i in indexes:
+                            detector_errors[detector.name] += 1
+                            errors.append({'type': 'detector_failed', 'detector': detector.name,
+                                'requested_s': decoded[i][0]['requested_timestamp_s'], 'message': str(exc)[:300]})
+            for (sample, _, frame, timestamp, _), entries in zip(decoded, values):
+                for detector, hits in entries:
+                    for hit in hits:
+                        finding = dict(hit)
+                        finding.update({
+                            'timestamp_s': round(timestamp, 6),
+                            'requested_timestamp_s': sample['requested_timestamp_s'],
+                            'actual_timestamp_s': sample['actual_timestamp_s'],
+                            'timestamp_verified': sample['timestamp_verified'],
+                            'pass': pass_number, 'detector_id': detector.name,
+                            'model_revision': str(getattr(detector, 'revision', 'test')),
+                        })
+                        findings.append(finding)
+
+        try:
+            if batch_frames == 1:
+                for requested in times:
+                    inspect_batch(decode_batch([requested]))
+            else:
+                # At most one upcoming batch is buffered; CPU video decode
+                # overlaps the current GPU inference, without parallel seeks.
+                chunks = iter(times[i:i+batch_frames] for i in range(0, len(times), batch_frames))
+                with ThreadPoolExecutor(max_workers=1, thread_name_prefix='screen-decode') as executor:
+                    future = executor.submit(decode_batch, next(chunks))
+                    while future is not None:
+                        decoded = future.result()
+                        upcoming = next(chunks, None)
+                        future = executor.submit(decode_batch, upcoming) if upcoming is not None else None
+                        inspect_batch(decoded)
         finally:
             cap.release()
         if errors or budget_limited or not self.detectors:

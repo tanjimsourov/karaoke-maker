@@ -334,3 +334,28 @@ def test_32_song_queue_single_gpu_four_active_workers(isolated):
                 assert upload(client,'overflow.mp4',b'overflow').status_code==429
             finally: release.set()
             for r in results:wait_for(client,r.json()['job_id'],timeout=15)
+
+
+def test_single_gpu_transient_oom_is_requeued_once(isolated):
+    job_id,_,_=api.reserve('single.mp4',1,'mp4','auto',sha(b'x'),sha(b'single'))
+    source=isolated/job_id/'input'/'single.mp4';source.parent.mkdir(parents=True);source.write_bytes(b'x')
+    with api.db() as c:c.execute("UPDATE jobs SET status='queued' WHERE id=?",(job_id,))
+    with patch.object(api,'GPU_DEVICES',['0']),patch.object(api,'convert',side_effect=RuntimeError('CUDA out of memory')):
+        assert api.take_job('0')==job_id
+        api.run_job(job_id,'0',threading.Event())
+        state=api.get_job(job_id)
+        assert state['status']=='queued' and state['retry_count']==1
+        assert api.take_job('0')==job_id
+        api.run_job(job_id,'0',threading.Event())
+        assert api.get_job(job_id)['status']=='failed'
+
+
+def test_review_required_is_not_published_or_mislabelled_failure(isolated):
+    job_id,_,_=api.reserve('review.mp4',1,'mp4','auto',sha(b'x'),sha(b'review'))
+    source=isolated/job_id/'input'/'review.mp4';source.parent.mkdir(parents=True);source.write_bytes(b'x')
+    with api.db() as c:c.execute("UPDATE jobs SET status='queued' WHERE id=?",(job_id,))
+    with patch.object(api,'convert',side_effect=api.NeedsReview('Unresolved content policy')):
+        assert api.take_job('0')==job_id
+        api.run_job(job_id,'0',threading.Event())
+    state=api.get_job(job_id)
+    assert state['status']=='needs_review' and not state['output']

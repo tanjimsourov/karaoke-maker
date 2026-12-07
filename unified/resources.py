@@ -13,13 +13,16 @@ def plan(cpus):
     # Explicit budgets are conservative configured ceilings, not host-wide totals.
     cpu = min(cpu, len(cpus))
     k2_n = max(1, math.ceil(cpu*.24))
-    karaoke_n = max(1, round(cpu*.73))
-    # Reserve a CPU where enough affinity IDs exist; avoid overlapping workloads.
-    k2_n = min(k2_n, len(cpus)-2)
-    karaoke_n = min(karaoke_n, len(cpus)-k2_n-1)
+    karaoke_n = max(1, math.ceil(cpu*.73))
+    # Use enough logical CPUs to reach a fractional cgroup quota. If affinity
+    # is narrow, share the lightweight supervisor CPU with K2 rather than
+    # taking another core away from karaoke; keep both heavy workloads disjoint.
+    k2_n = min(k2_n, len(cpus)-1)
+    karaoke_n = min(karaoke_n, len(cpus)-k2_n)
+    reserve = cpus[k2_n+karaoke_n:k2_n+karaoke_n+1] or cpus[:1]
     return {'k2': {'cpu': round(cpu*.24, 6), 'memory': ram*24//100, 'affinity': cpus[:k2_n]},
             'karaoke': {'cpu': round(cpu*.73, 6), 'memory': ram*73//100, 'affinity': cpus[k2_n:k2_n+karaoke_n]},
-            'reserve': {'cpu': round(cpu*.03, 6), 'memory': ram*3//100, 'affinity': cpus[k2_n+karaoke_n:k2_n+karaoke_n+1]}}
+            'reserve': {'cpu': round(cpu*.03, 6), 'memory': ram*3//100, 'affinity': reserve}}
 
 
 def child_cgroups(budgets):

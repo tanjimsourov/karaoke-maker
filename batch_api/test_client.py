@@ -201,3 +201,20 @@ def test_32_song_client_batch_spans_folders(tmp_path):
         assert client.process_folders(folders,{'parallel':32,'source_type':'mp4'})==0
     assert len(seen)==32 and sum(source.parent==folders[0] for source,out in seen)==6
     assert all(out==source.parent/'karaoke' for source,out in seen)
+
+
+def test_benchmark_does_not_count_existing_state_as_fresh(tmp_path):
+    import hashlib,json
+    from unittest.mock import patch
+    folder=tmp_path/'input';folder.mkdir()
+    source=folder/'one.mp4';source.write_bytes(b'fixture')
+    out=folder/'karaoke';state=out/'.karaoke-state';state.mkdir(parents=True)
+    key=hashlib.sha256(source.name.casefold().encode()).hexdigest()
+    (state/(key+'.json')).write_text('{}')
+    report=tmp_path/'benchmark.json'
+    with patch.object(client,'run_file',return_value=True):
+        rc=client.process_folders([folder],{'parallel':1,'source_type':'mp4','completed_csv':tmp_path/'completed.csv','benchmark_report':report})
+    assert rc==0
+    result=json.loads(report.read_text())
+    assert result['verified_deliveries']==1 and result['deliveries_without_prior_local_state']==0
+    assert result['target_32_fresh_deliveries_met'] is False

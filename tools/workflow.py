@@ -351,9 +351,12 @@ def execute(stage, job, folder, args):
             print(folder); print(read(folder/'state.json') if (folder/'state.json').exists() else 'new'); return
         call(folder,'preparation',preflight,job,folder)
         if stage in ('run', 'separate', 'preview', 'render', 'export'):
-            from content_gate import require_content_screen
+            from content_gate import require_content_screen, ContentReviewRequired
             if Path(job['source']).suffix.lower() in {'.mp4', '.mkv', '.mov', '.avi', '.webm', '.m4v'}:
-                cleaned_background=call(folder, 'content_screening', require_content_screen, job['source'])
+                try:
+                    cleaned_background=call(folder, 'content_screening', require_content_screen, job['source'])
+                except ContentReviewRequired as exc:
+                    raise ReviewRequired(str(exc)) from exc
                 if cleaned_background and job['background']=='original':
                     job['background']=str(cleaned_background)
             else:

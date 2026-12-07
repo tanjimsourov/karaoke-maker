@@ -29,5 +29,21 @@ class QueueTests(unittest.TestCase):
             self.assertEqual(peak,1)
             self.assertEqual(len(list(root.glob('*/stage-metrics.jsonl'))),5)
 
+    def test_cpu_branding_stages_do_not_take_cuda_slot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            slots=partial(model_queue.resource_slots,root=root)
+            # A real GPU stage occupies the pool; CPU branding stages must still
+            # start and complete without trying to acquire that occupied slot.
+            with patch.dict(os.environ,{'KARAOKE_CLOUD_GPU_SLOTS':'1',
+                            'KARAOKE_DEVICE':'cuda','KARAOKE_CLOUD_GPU_POOL':'gpu-test'},clear=True), \
+                 patch('model_queue.resource_slots',side_effect=slots) as guard, \
+                 patch('stage_metrics.gpu_memory_admission') as admission:
+                with slots('gpu-test',1):
+                    for stage in ('background_preparation','output_branding_verification'):
+                        self.assertEqual(stage_metrics.call(root/stage,stage,lambda:'done'),'done')
+                guard.assert_not_called()
+                admission.assert_not_called()
+
 
 if __name__=='__main__':unittest.main()

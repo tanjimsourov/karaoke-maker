@@ -135,7 +135,7 @@ def finish_cleanup(job_id):
 def take_job(gpu):
     with db() as c:
         c.execute('BEGIN IMMEDIATE')
-        row = c.execute("SELECT id FROM jobs WHERE status='queued' AND (preferred_gpu IS NULL OR preferred_gpu=?) ORDER BY created LIMIT 1",(gpu,)).fetchone()
+        row = c.execute("SELECT id FROM jobs WHERE status='queued' AND (preferred_gpu IS NULL OR preferred_gpu=?) ORDER BY retry_count,created LIMIT 1",(gpu,)).fetchone()
         if row:
             c.execute("UPDATE jobs SET status='processing',gpu=?,updated=? WHERE id=?", (gpu,time.time(),row['id']))
             return row['id']
@@ -203,11 +203,14 @@ def run_job(job_id, gpu, stop):
     except InterruptedError as exc:
         with db() as c:
             c.execute("UPDATE jobs SET status='queued',gpu=NULL,error=?,updated=? WHERE id=?", (str(exc),time.time(),job_id))
+    except NeedsReview as exc:
+        with db() as c:
+            c.execute("UPDATE jobs SET status='needs_review',error=?,updated=? WHERE id=?", (str(exc)[:2000],time.time(),job_id))
     except Exception as exc:
         # Retry a single explicit CUDA memory failure on the less-contended GPU.
         # Required artifacts remain required; never publish a broken file.
         alternate=GPU_DEVICES[0]
-        if gpu != alternate and job['retry_count'] < 1 and gpu_memory_failure(exc, work) and not stop.is_set():
+        if (gpu != alternate or len(GPU_DEVICES)==1) and job['retry_count'] < 1 and gpu_memory_failure(exc, work) and not stop.is_set():
             with db() as c:
                 c.execute("UPDATE jobs SET status='queued',gpu=NULL,preferred_gpu=?,retry_count=retry_count+1,error=?,updated=? WHERE id=?",
                           (alternate,'Retrying GPU memory failure on GPU '+alternate,time.time(),job_id))
