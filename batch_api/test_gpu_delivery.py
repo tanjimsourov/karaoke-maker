@@ -8,9 +8,10 @@ from batch_api import pipeline
 ROOT=Path(__file__).resolve().parents[1]
 
 
-def test_gpu_encoding_is_mandatory_and_cpu_request_rejected():
+def test_explicit_encoder_modes():
     assert pipeline._encoder({})=='h264_nvenc'
-    with pytest.raises(ValueError):pipeline._encoder({'CLOUD_ENCODER':'libx264'})
+    assert pipeline._encoder({'CLOUD_ENCODER':'libx264'})=='libx264'
+    with pytest.raises(ValueError):pipeline._encoder({'CLOUD_ENCODER':'invalid'})
 
 
 def test_nvenc_probe_cannot_silently_fall_back():

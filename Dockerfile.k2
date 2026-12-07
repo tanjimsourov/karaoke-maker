@@ -3,7 +3,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends git cmake build
 WORKDIR /app
 COPY unified/build_k2.sh unified/build_k2.sh
 ARG K2_LLAMA_REF=b11454
-RUN K2_LLAMA_REF=$K2_LLAMA_REF K2_LLAMA_SOURCE=/opt/llama bash unified/build_k2.sh
+ARG K2_CUDA_ARCH=86
+RUN K2_LLAMA_REF=$K2_LLAMA_REF K2_CUDA_ARCH=$K2_CUDA_ARCH K2_LLAMA_SOURCE=/opt/llama bash unified/build_k2.sh
 FROM nvidia/cuda:12.8.1-runtime-ubuntu22.04
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates libgomp1 && rm -rf /var/lib/apt/lists/*
 WORKDIR /app

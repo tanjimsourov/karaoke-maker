@@ -12,7 +12,7 @@ export BATCH_API_TOKEN=${UNIFIED_API_KEY:-${BATCH_API_TOKEN:-}}
 export BATCH_GPU_DEVICES=${BATCH_GPU_DEVICES:-0,1}
 export BATCH_WORKERS_PER_GPU=${BATCH_WORKERS_PER_GPU:-10} KARAOKE_SERVER_THREADS=${KARAOKE_SERVER_THREADS:-1}
 export BATCH_MAX_FILES=${BATCH_MAX_FILES:-20}
-export CLOUD_ENCODER=h264_nvenc
+export CLOUD_ENCODER=${CLOUD_ENCODER:-h264_nvenc}
 export CUDA_DEVICE_ORDER=PCI_BUS_ID KARAOKE_SKIP_DOTENV=1 KARAOKE_SERVER_CONTAINER=1 KARAOKE_PROJECT_ROOT="$ROOT"
 export KARAOKE_FFMPEG=${KARAOKE_FFMPEG:-$(command -v ffmpeg)}
 export KARAOKE_DEMUCS_PYTHON="$ROOT/.venv-demucs/bin/python" BATCH_WORKFLOW_PYTHON="$ROOT/.venv-zoom/bin/python"
@@ -45,12 +45,18 @@ WAIT_K2
 fi
 nvidia-smi
 IFS=, read -ra gpu_ids <<< "$BATCH_GPU_DEVICES"
+# Probe once before accepting jobs. In auto mode, use one consistent encoder
+# for all workers, including recovered workspaces.
+selected_encoder=$CLOUD_ENCODER
 for gpu in "${gpu_ids[@]}"; do
-  CUDA_VISIBLE_DEVICES="$gpu" .venv-zoom/bin/python -c 'import os; from batch_api.pipeline import require_nvenc; require_nvenc(dict(os.environ))'
+  encoder=$(CUDA_VISIBLE_DEVICES="$gpu" .venv-zoom/bin/python -c 'import os; from batch_api.pipeline import select_encoder; print(select_encoder(dict(os.environ)))')
+  if [[ "$encoder" == libx264 || "$selected_encoder" == auto ]]; then selected_encoder=$encoder; fi
   CUDA_VISIBLE_DEVICES="$gpu" .venv-zoom/bin/python -c 'import torch; assert torch.cuda.is_available(); print(torch.cuda.get_device_name(0), torch.ones(1,device="cuda"))'
   CUDA_VISIBLE_DEVICES="$gpu" .venv-demucs/bin/python -c 'import torch,demucs; assert torch.cuda.is_available(); print(torch.ones(1,device="cuda"))'
   CUDA_VISIBLE_DEVICES="$gpu" batch_api/screen-python.sh -c 'import torch,onnxruntime; assert torch.cuda.is_available(); assert "CUDAExecutionProvider" in onnxruntime.get_available_providers(); print(torch.ones(1,device="cuda"))'
 done
+export CLOUD_ENCODER="$selected_encoder"
+echo "[ENCODER] selected $CLOUD_ENCODER"
 batch_api/screen-python.sh tools/check_content.py prepare --config "$CONTENT_CHECKER_CONFIG"
 if [[ ${BATCH_PREPARE_MODELS:-0} == 1 ]]; then
   .venv-zoom/bin/python tools/prepare_models.py --no-freeze --standard-only

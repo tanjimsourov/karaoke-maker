@@ -51,11 +51,12 @@ def test_optional_stage_errors_are_recorded_but_required_stages_fail(tmp_path):
 
 def test_compose_limits_and_no_backend_public_ports():
     cfg=yaml.safe_load((ROOT/'compose.unified.yml').read_text())['services']
-    assert cfg['karaoke']['cpus']==23.36 and cfg['k2']['cpus']==7.68
-    assert cfg['karaoke']['mem_limit']=='94097000000b' and cfg['k2']['mem_limit']=='30936000000b'
+    assert cfg['karaoke']['cpus']==4.38 and cfg['k2']['cpus']==1.44
+    assert cfg['karaoke']['mem_limit']=='23360000000b' and cfg['k2']['mem_limit']=='7680000000b'
     assert not cfg['karaoke'].get('ports') and not cfg['k2'].get('ports')
     assert cfg['gateway']['ports']
-    assert cfg['karaoke']['environment']['BATCH_WORKERS_PER_GPU']=='10'
+    assert cfg['karaoke']['environment']['BATCH_WORKERS_PER_GPU']=='4'
+    assert cfg['karaoke']['environment']['BATCH_MAX_FILES']=='32'
 
 
 def test_automatic_export_and_warning_metadata():

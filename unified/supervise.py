@@ -13,6 +13,7 @@ import sys
 import time
 import urllib.request
 from unified.resources import plan, child_cgroups
+from unified.ports import load_runtime_port
 
 ROOT=Path(__file__).resolve().parents[1]
 RUNTIME=ROOT/'unified-runtime'
@@ -42,6 +43,7 @@ def main():
     RUNTIME.mkdir(exist_ok=True,mode=0o700)
     lock=(RUNTIME/'supervisor.lock').open('a+')
     fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+    load_runtime_port()
     load_env(ROOT/'.env.unified');load_env(ROOT/'.env.unified.secret')
     token=os.environ['UNIFIED_API_KEY'];os.environ['BATCH_API_TOKEN']=token
     os.environ.update(BATCH_ENV_INJECTED='1',BATCH_API_HOST='127.0.0.1',BATCH_API_PORT='8081',K2_HOST='127.0.0.1',K2_PORT='8090')

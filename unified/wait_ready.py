@@ -7,6 +7,7 @@ import socket
 import ssl
 import time
 from unified.supervise import load_env, ready
+from unified.ports import load_runtime_port
 
 
 def check_tls(ip,port,token,ca,route):
@@ -20,6 +21,7 @@ def check_tls(ip,port,token,ca,route):
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--timeout',type=int,default=3600);a=p.parse_args()
+    load_runtime_port()
     load_env('.env.unified');load_env('.env.unified.secret')
     end=time.monotonic()+a.timeout
     ip=os.environ.get('UNIFIED_PUBLIC_IP','158.181.52.18');port=int(os.environ.get('UNIFIED_HTTPS_PORT','8443'))

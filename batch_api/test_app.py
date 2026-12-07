@@ -309,3 +309,28 @@ def test_failed_job_does_not_block_other_jobs(isolated):
             bad=upload(client,'broken.mp4').json()['job_id'];good=upload(client,'ok.mp4').json()['job_id']
             wait_for(client,bad,'failed');wait_for(client,good)
             assert client.get('/v1/jobs/'+good+'/output',headers=AUTH).content==b'good'
+
+
+def test_32_song_queue_single_gpu_four_active_workers(isolated):
+    release=threading.Event(); started=threading.Event(); seen=[]; lock=threading.Lock()
+    def convert(source, work, config):
+        with lock:
+            seen.append(config['gpu'])
+            if len(seen)==4: started.set()
+        assert release.wait(20)
+        work.mkdir(parents=True,exist_ok=True)
+        result=work/'converted.mp4';result.write_bytes(b'converted');return result
+    with patch.multiple(api,MAX_FILES=32,GPU_DEVICES=['0'],WORKERS_PER_GPU=4),patch.object(api,'convert',convert),patch.object(api,'validate_mp4',lambda p:None):
+        with TestClient(api.app) as client:
+            try:
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    results=list(pool.map(lambda n:upload(client,f'song{n}.mp4',str(n).encode()),range(32)))
+                assert all(r.status_code==202 for r in results)
+                assert started.wait(5)
+                with api.db() as c:
+                    counts=dict(c.execute('SELECT status,COUNT(*) FROM jobs GROUP BY status').fetchall())
+                assert counts=={'processing':4,'queued':28}
+                assert seen==['0']*4
+                assert upload(client,'overflow.mp4',b'overflow').status_code==429
+            finally: release.set()
+            for r in results:wait_for(client,r.json()['job_id'],timeout=15)

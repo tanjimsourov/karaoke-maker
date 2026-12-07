@@ -33,17 +33,18 @@ def call(folder,stage,fn,*args,**kwargs):
         slots=os.environ.get('KARAOKE_CLOUD_RENDER_SLOTS' if separate_render else 'KARAOKE_CLOUD_GPU_SLOTS')
         gpu_stage = stage in ('separation','audio_screening','transcription_or_import','alignment','content_screening','delivery_verification','background_preparation','output_branding_verification')
         gpu_stage = gpu_stage or (stage == 'render' and os.environ.get('KARAOKE_GUARD_GPU_RENDER')=='1')
-        guarded=bool(slots and os.environ.get('KARAOKE_DEVICE')=='cuda' and gpu_stage)
+        cpu_render = separate_render and os.environ.get('CLOUD_ENCODER')=='libx264'
+        guarded=bool(slots and (cpu_render or (os.environ.get('KARAOKE_DEVICE')=='cuda' and gpu_stage)))
         if guarded:
             from model_queue import resource_slots
             pool=os.environ.get('KARAOKE_CLOUD_RENDER_POOL','cloud-gpu-render') if separate_render else os.environ.get('KARAOKE_CLOUD_GPU_POOL','cloud-gpu-stage')
             gate=resource_slots(pool,slots=int(slots))
         else:gate=nullcontext()
         with measure(folder,stage),gate:
-            if guarded:gpu_memory_admission(render=separate_render)
+            if guarded and not cpu_render:gpu_memory_admission(render=separate_render)
             try:result=fn(*args,**kwargs)
             finally:
-                if guarded:
+                if guarded and not cpu_render:
                     gc.collect()
                     torch=sys.modules.get('torch')
                     if torch is not None and torch.cuda.is_initialized():torch.cuda.empty_cache()

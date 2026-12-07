@@ -1,15 +1,25 @@
-"""Resource budgets for the specific 32-vCPU/128.9-GB dual-GPU rental."""
+"""Workload budgets; retain dual-GPU defaults, support explicit smaller rentals."""
 from pathlib import Path
 import os
+import math
 
 
 def plan(cpus):
     cpus = sorted(set(cpus))
-    if len(cpus) < 32:
-        raise RuntimeError('The requested allocation needs at least 32 available logical CPUs')
-    return {'k2': {'cpu': 7.68, 'memory': 30936000000, 'affinity': cpus[:8]},
-            'karaoke': {'cpu': 23.36, 'memory': 94097000000, 'affinity': cpus[8:31]},
-            'reserve': {'cpu': .96, 'memory': 3867000000, 'affinity': cpus[31:32]}}
+    cpu = float(os.environ.get('UNIFIED_CPU_BUDGET', '32'))
+    ram = int(os.environ.get('UNIFIED_RAM_BYTES', '128900000000'))
+    if not math.isfinite(cpu) or cpu < 3 or ram < 8_000_000_000 or len(cpus)<3:
+        raise RuntimeError('Invalid or insufficient CPU/RAM budget')
+    # Explicit budgets are conservative configured ceilings, not host-wide totals.
+    cpu = min(cpu, len(cpus))
+    k2_n = max(1, math.ceil(cpu*.24))
+    karaoke_n = max(1, round(cpu*.73))
+    # Reserve a CPU where enough affinity IDs exist; avoid overlapping workloads.
+    k2_n = min(k2_n, len(cpus)-2)
+    karaoke_n = min(karaoke_n, len(cpus)-k2_n-1)
+    return {'k2': {'cpu': round(cpu*.24, 6), 'memory': ram*24//100, 'affinity': cpus[:k2_n]},
+            'karaoke': {'cpu': round(cpu*.73, 6), 'memory': ram*73//100, 'affinity': cpus[k2_n:k2_n+karaoke_n]},
+            'reserve': {'cpu': round(cpu*.03, 6), 'memory': ram*3//100, 'affinity': cpus[k2_n+karaoke_n:k2_n+karaoke_n+1]}}
 
 
 def child_cgroups(budgets):

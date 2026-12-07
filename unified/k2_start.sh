@@ -23,7 +23,7 @@ help=$("$server" --help 2>&1)
 for flag in --fit-target --fit-ctx --reasoning-effort --no-kv-offload --log-disable --no-cache-prompt --cache-ram --no-slots; do
   grep -q -- "$flag" <<< "$help" || { echo "llama-server release does not support $flag" >&2; exit 1; }
 done
-# Fit against 24% of the total VRAM of the two rented GPUs, not a fixed
+# Fit against 24% of the total VRAM of the allocated GPUs, not a fixed
 # 9500-MiB reserve from the previous deployment. nvidia-smi reports MiB.
 # Use PCI bus order, then a GPU UUID to select exactly the intended device.
 # This is a loading-time target, not a hard VRAM/compute partition. A busy
@@ -32,13 +32,13 @@ done
 command -v nvidia-smi >/dev/null || { echo 'nvidia-smi required for the VRAM budget' >&2; exit 1; }
 inventory=$(nvidia-smi --query-gpu=pci.bus_id,uuid,memory.total,memory.free --format=csv,noheader,nounits)
 mapfile -t devices < <(printf '%s\n' "$inventory" | LC_ALL=C sort -t, -k1,1)
-[[ ${#devices[@]} -eq 2 ]] || { echo 'Expected exactly two allocated GPUs for the 24% VRAM budget' >&2; exit 1; }
-gpu=${K2_GPU_DEVICE:-1}
-[[ "$gpu" == 0 || "$gpu" == 1 ]] || { echo 'K2_GPU_DEVICE must be 0 or 1' >&2; exit 1; }
+[[ ${#devices[@]} -ge 1 ]] || { echo 'No allocated GPUs found' >&2; exit 1; }
+gpu=${K2_GPU_DEVICE:-0}
+[[ "$gpu" =~ ^(0|[1-9][0-9]*)$ && "$gpu" -lt ${#devices[@]} ]] || { echo 'K2_GPU_DEVICE out of range' >&2; exit 1; }
 total_vram=0
 selected_free=0
 selected_uuid=''
-for i in 0 1; do
+for i in "${!devices[@]}"; do
   IFS=, read -r bus uuid total free <<< "${devices[$i]}"
   uuid=${uuid//[[:space:]]/}; total=${total//[[:space:]]/}; free=${free//[[:space:]]/}
   [[ "$uuid" == GPU-* && "$total" =~ ^[0-9]+$ && "$free" =~ ^[0-9]+$ ]] || { echo 'Invalid NVIDIA VRAM inventory' >&2; exit 1; }
@@ -61,8 +61,9 @@ export CUDA_VISIBLE_DEVICES="$selected_uuid"
 # Eight threads can use the full existing 7.68-vCPU quota when enforced;
 # respect the actual CPU availability. Without delegated quotas this is
 # best effort, not an exact 24% CPU limit. Never down-quantize the Q6 weights.
-threads=$(nproc)
-if (( threads > 8 )); then threads=8; fi
+threads=${K2_THREADS:-8}
+[[ "$threads" =~ ^[1-9][0-9]*$ ]] || { echo 'Invalid K2_THREADS' >&2; exit 1; }
+if (( threads > $(nproc) )); then threads=$(nproc); fi
 export OMP_NUM_THREADS="$threads"
 # CPU KV cache preserves the context budget and frees VRAM for model layers.
 secretfile="$model_dir/.api-key"
@@ -73,5 +74,5 @@ exec "$server" -m "$model" --alias k2-horizon --host "${K2_HOST:-127.0.0.1}" --p
   --api-key-file "$secretfile" --n-gpu-layers auto --fit on --fit-target "$fit_margin" \
   --fit-ctx "${K2_CONTEXT:-40960}" --ctx-size "${K2_CONTEXT:-40960}" --no-kv-offload \
   --threads "$threads" --threads-batch "$threads" --parallel 1 \
-  --batch-size 128 --ubatch-size 64 --reasoning-effort high --temp 1.0 --top-p 0.95 --n-predict 32768 \
+  --batch-size 128 --ubatch-size 64 --reasoning-effort high --temp 1.0 --top-p 0.95 --n-predict "${K2_MAX_TOKENS:-32768}" \
   --log-disable --no-cache-prompt --cache-ram 0 --no-slots

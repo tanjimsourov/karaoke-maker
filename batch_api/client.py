@@ -1,4 +1,4 @@
-"""Windows-friendly REST client: upload up to 20 songs, download each as it finishes."""
+"""Windows-friendly REST client: bounded uploads, download each song as it finishes."""
 from __future__ import annotations
 
 import argparse
@@ -21,7 +21,7 @@ ROOT = WINDOWS_ROOT if os.name=='nt' else Path(__file__).resolve().parents[1]/'i
 INPUT_FOLDERS = [ROOT/'folder1',ROOT/'folder2']
 # Local-only ledger; never upload or commit it to the GPU server.
 COMPLETED_CSV = Path(__file__).resolve().parents[1]/'processed_songs.csv'
-API_BASE_URL = os.environ.get('KARAOKE_BATCH_API','https://158.181.52.18').rstrip('/')
+API_BASE_URL = os.environ.get('KARAOKE_BATCH_API','https://194.14.47.19').rstrip('/')
 
 def configured_token():
     token=os.environ.get('KARAOKE_BATCH_TOKEN') or os.environ.get('UNIFIED_API_KEY')
@@ -311,7 +311,7 @@ def main(argv=None):
     p.add_argument('--folder',action='append',type=Path,help='Local source folder; repeat to process multiple folders')
     p.add_argument('--api',default=API_BASE_URL)
     p.add_argument('--ca-bundle',type=Path,help='Private TLS CA certificate copied securely from server')
-    p.add_argument('--parallel',type=int,default=20)
+    p.add_argument('--parallel',type=int,default=32)
     p.add_argument('--completed-csv',type=Path,default=COMPLETED_CSV,help='Local completion ledger (never uploaded)')
     p.add_argument('--source-type',choices=['mp4','mp3','zoom','singking'],default='mp4')
     p.add_argument('--language',default=os.environ.get('KARAOKE_LANGUAGE','auto'))
@@ -327,7 +327,7 @@ def main(argv=None):
         p.error('Invalid API URL')
     if parts.scheme=='http' and parts.hostname not in {'localhost','127.0.0.1','::1'} and not a.allow_http:
         p.error('Use HTTPS or an SSH tunnel for non-local endpoints (or explicitly --allow-http)')
-    if not 1<=a.parallel<=20 or a.poll_seconds<=0 or a.timeout_seconds<=0:p.error('Invalid concurrency or timeout')
+    if not 1<=a.parallel<=32 or a.poll_seconds<=0 or a.timeout_seconds<=0:p.error('Invalid concurrency or timeout')
     if not re.fullmatch(r'auto|[a-z]{2,3}',a.language) or (a.source_type in {'zoom','singking'} and a.language=='auto'):
         p.error('Screen recordings require a fixed language')
     return process_folders(a.folder or INPUT_FOLDERS,{**vars(a),'api':api,'token':API_TOKEN})

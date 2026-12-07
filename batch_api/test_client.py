@@ -185,3 +185,19 @@ def test_partial_folder_fills_twenty_slots_from_next_and_refills(tmp_path):
             finally:release.set()
             assert future.result(timeout=12)==0
     assert len(started)==25
+
+
+def test_32_song_client_batch_spans_folders(tmp_path):
+    folders=[tmp_path/'folder1',tmp_path/'folder2']
+    for folder,n in zip(folders,(6,26)):
+        folder.mkdir()
+        for i in range(n):(folder/f'{i:02}.mp4').write_bytes(b'input')
+    gate=threading.Barrier(32,timeout=10)
+    seen=[]; lock=threading.Lock()
+    def run(source,out,settings):
+        with lock:seen.append((source,out))
+        gate.wait();return True
+    with patch.object(client,'run_file',run):
+        assert client.process_folders(folders,{'parallel':32,'source_type':'mp4'})==0
+    assert len(seen)==32 and sum(source.parent==folders[0] for source,out in seen)==6
+    assert all(out==source.parent/'karaoke' for source,out in seen)

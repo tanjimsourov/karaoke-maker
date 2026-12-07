@@ -384,7 +384,8 @@ def receipt(job_id, status):
 @app.get('/health')
 def health():
     return {'status':'ok','conversion_workers':len(GPU_DEVICES)*WORKERS_PER_GPU,
-            'max_active_jobs':MAX_FILES, 'gpu_devices':len(GPU_DEVICES)}
+            'max_active_jobs':MAX_FILES, 'gpu_devices':len(GPU_DEVICES),
+            'video_encoder':os.environ.get('CLOUD_ENCODER','h264_nvenc')}
 
 
 @app.post('/v1/jobs/upload', status_code=202, dependencies=[Depends(authenticate)])

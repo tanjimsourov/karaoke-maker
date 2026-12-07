@@ -8,7 +8,13 @@ if [[ -f unified-runtime/supervisor.pid ]] && kill -0 "$(cat unified-runtime/sup
   echo 'Supervisor already running'; exit 0
 fi
 umask 077
-nohup python3 -m unified.supervise > /dev/null 2>&1 < /dev/null &
-printf '%s\n' "$!" > unified-runtime/supervisor.pid
+# A separate session prevents Ctrl+C in the readiness checker from stopping
+# the supervisor. No service stdout/stderr is retained.
+python3 - <<'LAUNCH'
+import subprocess, sys
+from pathlib import Path
+p = subprocess.Popen([sys.executable, '-m', 'unified.supervise'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+Path('unified-runtime/supervisor.pid').write_text(str(p.pid)+'\n')
+LAUNCH
 sleep 1
 kill -0 "$(cat unified-runtime/supervisor.pid)" 2>/dev/null || { echo 'Supervisor failed; check prerequisites and readiness' >&2; exit 1; }

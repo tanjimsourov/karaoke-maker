@@ -48,8 +48,9 @@ def job_spec(source: Path, config: dict, encoder: str) -> dict:
         'separation': {'model': config.get('model', 'htdemucs'), 'overlap': .25},
         # Retain the documented bounded audio-QC retry. No human sign-off is fabricated.
         'audio_quality': {'threads': config.get('threads', 2), 'alternatives': ['htdemucs_ft']},
-        'render': {'canvas': '1920x1080', 'fps': 30, 'intro_seconds': 10,
-                   'intro_countdown': True, 'preset': 'veryfast', 'encoder': encoder,
+        'render': {'canvas': '1920x1080', 'fps': 'source_capped' if source_type != 'mp3' else int(os.environ.get('KARAOKE_MAX_FPS', '24')), 'intro_seconds': 10,
+                   'intro_countdown': True, 'preset': (os.environ.get('KARAOKE_CPU_PRESET', 'veryfast') if encoder == 'libx264' else 'veryfast'), 'encoder': encoder,
+                   'crf': int(os.environ.get('KARAOKE_CPU_CRF', '20')) if encoder == 'libx264' else 14,
                    'highlight_colour': '#FFA500',
                    'countdown_style': os.environ.get('KARAOKE_COUNTDOWN_STYLE', 'arc'),
                    'countdown_colour': os.environ.get('KARAOKE_COUNTDOWN_COLOUR', '#BB3794')},
@@ -78,6 +79,10 @@ def worker_environment(work: Path, config: dict) -> dict:
     threads = str(config.get('threads', 1))
     gpu = str(config['gpu'])
     device_key = hashlib.sha256(gpu.encode()).hexdigest()[:12]
+    encoder = _encoder({**os.environ, 'CUDA_VISIBLE_DEVICES': gpu})
+    render_threads = os.environ.get('KARAOKE_RENDER_THREADS', threads)
+    if not render_threads.isdigit() or not 1 <= int(render_threads) <= 64:
+        raise ValueError('KARAOKE_RENDER_THREADS must be 1..64')
     for name in ('exports', 'jobs', 'render', 'tmp'):
         (work/name).mkdir(parents=True, exist_ok=True)
     # Screening reports must live inside the job workspace, not the shared
@@ -92,7 +97,7 @@ def worker_environment(work: Path, config: dict) -> dict:
     env = {**os.environ,
            'CONTENT_CHECKER_CONFIG': str(job_screening_config),
            'CONTENT_CHECKER_LOCK_DIR': str(ROOT/'work/content-checker-locks'/device_key),
-           'CLOUD_ENCODER': _encoder(os.environ),
+           'CLOUD_ENCODER': encoder,
            'KARAOKE_OCR_WORKERS': threads,
            'KARAOKE_PROJECT_ROOT': str(ROOT), 'KARAOKE_SKIP_DOTENV': '1',
            'CUDA_DEVICE_ORDER': 'PCI_BUS_ID', 'CUDA_VISIBLE_DEVICES': gpu,
@@ -105,12 +110,18 @@ def worker_environment(work: Path, config: dict) -> dict:
            'KARAOKE_SERVER_CONCURRENT': '1',
            'KARAOKE_CLOUD_GPU_SLOTS': _gpu_slots('BATCH_GPU_STAGE_SLOTS', gpu),
            'KARAOKE_CLOUD_GPU_POOL': 'gpu-' + device_key,
-           'KARAOKE_GUARD_GPU_RENDER': '1',
-           'KARAOKE_FFMPEG_THREADS': threads, 'KARAOKE_FFMPEG_FILTER_THREADS': threads,
+           'KARAOKE_GUARD_GPU_RENDER': '1' if encoder == 'h264_nvenc' else '0',
+           'KARAOKE_FFMPEG_THREADS': render_threads, 'KARAOKE_FFMPEG_FILTER_THREADS': threads,
            'OMP_NUM_THREADS': threads, 'MKL_NUM_THREADS': threads,
            'OPENBLAS_NUM_THREADS': threads, 'NUMEXPR_NUM_THREADS': threads,
            'CONTENT_FLAG_ACTION': os.environ.get('CONTENT_FLAG_ACTION', 'block')}
-    if os.environ.get('BATCH_GPU_RENDER_SLOTS'):
+    if encoder == 'libx264':
+        cpu_slots = os.environ.get('BATCH_CPU_RENDER_SLOTS', '1')
+        if not cpu_slots.isdigit() or not 1 <= int(cpu_slots) <= 6:
+            raise ValueError('BATCH_CPU_RENDER_SLOTS must be 1..6')
+        env['KARAOKE_CLOUD_RENDER_SLOTS'] = cpu_slots
+        env['KARAOKE_CLOUD_RENDER_POOL'] = 'cpu-render'
+    elif os.environ.get('BATCH_GPU_RENDER_SLOTS'):
         env['KARAOKE_CLOUD_RENDER_SLOTS'] = _gpu_slots('BATCH_GPU_RENDER_SLOTS', gpu)
         env['KARAOKE_CLOUD_RENDER_POOL'] = 'render-' + device_key
     # Screening is mandatory for the new video API. Do not inherit an old bypass.
@@ -119,28 +130,52 @@ def worker_environment(work: Path, config: dict) -> dict:
 
 
 def _encoder(env: dict) -> str:
-    # v2.1 requires hardware encoding; accept the old "auto" value only as
-    # an upgrade alias for mandatory NVENC, never a CPU fallback.
     requested = env.get('CLOUD_ENCODER', 'h264_nvenc')
-    if requested not in {'h264_nvenc', 'auto'}:
-        raise ValueError('Batch API requires CLOUD_ENCODER=h264_nvenc; CPU fallback is disabled')
-    return 'h264_nvenc'
+    if requested not in {'h264_nvenc', 'auto', 'libx264'}:
+        raise ValueError('CLOUD_ENCODER must be auto, h264_nvenc or libx264')
+    return select_encoder(env) if requested == 'auto' else requested
 
 
-def require_nvenc(env: dict) -> None:
-    """Prove that the selected GPU can encode a real H.264 stream at startup."""
+def probe_encoder(encoder: str, env: dict) -> None:
+    """Prove the encoder actually encodes a stream; encoder listing is not enough."""
     env = {**os.environ, **env}
-    _encoder(env)
+    if encoder not in {'h264_nvenc', 'libx264'}:
+        raise ValueError('Unsupported encoder')
+    options = ['-gpu', '0'] if encoder == 'h264_nvenc' else ['-preset', env.get('KARAOKE_CPU_PRESET', 'veryfast'), '-threads:v', '2']
     command = [env.get('KARAOKE_FFMPEG', 'ffmpeg'), '-v', 'error', '-nostdin', '-f', 'lavfi', '-i',
-               'color=size=320x180:rate=25', '-t', '0.2', '-c:v', 'h264_nvenc', '-gpu', '0', '-f', 'null', '-']
+               'testsrc2=size=1920x1080:rate=24', '-t', '0.2', '-c:v', encoder, *options,
+               '-pix_fmt', 'yuv420p', '-f', 'null', '-']
     try:
         probe = subprocess.run(command, env=env, capture_output=True, timeout=30)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RuntimeError('NVENC startup probe could not run') from exc
+        raise RuntimeError(f'{encoder} startup probe could not run') from exc
     if probe.returncode != 0:
         reason = probe.stderr.decode(errors='replace')[-1000:] if isinstance(probe.stderr, bytes) else str(probe.stderr)[-1000:]
-        raise RuntimeError('NVENC unavailable on GPU '+env.get('CUDA_VISIBLE_DEVICES','?')+'; check FFmpeg and NVIDIA video driver access: '+reason)
+        label = 'NVENC' if encoder == 'h264_nvenc' else 'libx264'
+        raise RuntimeError(f'{label} unavailable on GPU {env.get("CUDA_VISIBLE_DEVICES", "?")}: {reason}')
+
+
+def require_nvenc(env: dict) -> None:
+    """An explicit NVENC requirement must never silently fall back."""
+    probe_encoder('h264_nvenc', env)
     print('[NVENC OK] GPU '+env.get('CUDA_VISIBLE_DEVICES','?'), flush=True)
+
+
+def select_encoder(env: dict) -> str:
+    """Auto mode prefers working NVENC, otherwise verifies CPU H.264 encoding."""
+    requested = env.get('CLOUD_ENCODER', 'h264_nvenc')
+    if requested not in {'h264_nvenc', 'libx264', 'auto'}:
+        raise ValueError('CLOUD_ENCODER must be auto, h264_nvenc or libx264')
+    if requested != 'auto':
+        probe_encoder(requested, env)
+        return requested
+    try:
+        probe_encoder('h264_nvenc', env)
+        return 'h264_nvenc'
+    except RuntimeError as exc:
+        print('[ENCODER] '+str(exc)+'; testing CPU fallback.', file=sys.stderr, flush=True)
+        probe_encoder('libx264', env)
+        return 'libx264'
 
 
 def _terminate(process: subprocess.Popen) -> None:
@@ -223,5 +258,11 @@ def evidence(work: Path) -> dict:
             review = {'status':report.get('status'),'issues':report.get('issues',[]),'limitations':report.get('limitations',[])}
         except (OSError,ValueError) as exc:
             warnings.append({'stage':'delivery_verification','error':str(exc),'action':'continued_with_warning'})
+    encoder = os.environ.get('CLOUD_ENCODER', 'h264_nvenc')
+    try:
+        if (work/'job.json').is_file():
+            encoder = json.loads((work/'job.json').read_text(encoding='utf-8'))['render']['encoder']
+    except (OSError, ValueError, KeyError, TypeError):
+        warnings.append({'stage':'evidence_collection','error':'Encoder metadata unavailable'})
     return {'stage_metrics': metrics, 'delivery_review': review, 'review_required': False,
-            'approval':'automatic_unreviewed','warnings':warnings,'requested_video_encoder':'h264_nvenc'}
+            'approval':'automatic_unreviewed','warnings':warnings,'requested_video_encoder':encoder}

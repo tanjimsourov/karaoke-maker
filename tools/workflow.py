@@ -111,7 +111,7 @@ def normalize(job, base=ROOT):
     if not isinstance(r['intro_seconds'],(float,int)) or not math.isfinite(r['intro_seconds']) or not 0 <= r['intro_seconds'] <= 60:
         raise ValueError('Intro duration must be 0..60 seconds')
     if type(r['crf']) is not int or not 0 <= r['crf'] <= 51: raise ValueError('CRF must be 0..51')
-    if r['preset'] not in ['veryfast','faster','fast','medium','slow']: raise ValueError('Unsupported encoder preset')
+    if r['preset'] not in ['superfast','veryfast','faster','fast','medium','slow']: raise ValueError('Unsupported encoder preset')
     if r.get('encoder','libx264') not in ['libx264','h264_nvenc']: raise ValueError('Unsupported encoder')
     if type(r.get('nvenc_cq',19)) is not int or not 0 <= r.get('nvenc_cq',19) <= 51: raise ValueError('NVENC CQ must be 0..51')
     if not isinstance(r['sync_background'],bool): raise ValueError('sync_background must be true/false')
