@@ -157,6 +157,20 @@ def transcribe(cfg,folder):
     if (folder/'transcript.json').exists() and not (folder/'inputs.json').exists():
         raise ValueError('Untracked transcript; use a new job folder')
     save(folder/'inputs.json',inputs)
+    if (folder/'transcript.json').exists() and (folder/'transcript.whisper.json').exists():
+        from transcription_recovery import transcript_issue
+        detected=read(folder/'language.json').get('language') if (folder/'language.json').exists() else None
+        issue=transcript_issue(read(folder/'transcript.json'),detected if cfg['language']=='auto' else cfg['language'])
+        if issue:
+            if (folder/'transcript-review.json').exists():
+                raise ValueError('Reviewed transcript needs correction: '+issue)
+            history=folder/'history';history.mkdir(exist_ok=True)
+            for name in ('transcript.json','transcript.whisper.json'):
+                source=folder/name
+                target=history/(source.stem+'-invalid-'+digest(source)[:12]+'.json')
+                if not target.exists():target.write_bytes(source.read_bytes())
+                source.unlink()
+            print('[ASR RECOVERY] Retrying invalid generated transcript: '+issue,flush=True)
     if not (folder/'transcript.json').exists():
         device = best_device()
         from model_reuse import get
@@ -177,16 +191,26 @@ def transcribe(cfg,folder):
             from faster_whisper import BatchedInferencePipeline
             recognizer=BatchedInferencePipeline(model=model)
             chunk_options['batch_size']=cfg['transcription_batch_size']
-        segments,info = recognizer.transcribe(audio(cfg['align_audio']),language=language,
-                                        beam_size=5,vad_filter=True,condition_on_previous_text=False,
-                                        word_timestamps=True,**chunk_options)
-        records = []
-        for segment in segments:
-            records.append({'start':segment.start,'end':segment.end,'text':segment.text,
-                            'words':[{'word':w.word,'start':w.start,'end':w.end} for w in segment.words or []]})
-            print(segment.text,flush=True)
-        if not records:
-            raise ValueError('No transcript detected')
+        from transcription_recovery import recognize_with_recovery
+        def recognize(source, vad):
+            # Non-batched inference supports the final no-VAD recovery attempt.
+            engine=recognizer if vad else model
+            options=chunk_options if vad else {k:v for k,v in chunk_options.items() if k!='batch_size'}
+            segments,info=engine.transcribe(audio(source),language=language,
+                beam_size=5,vad_filter=vad,condition_on_previous_text=False,
+                word_timestamps=True,**options)
+            records=[]
+            for segment in segments:
+                records.append({'start':segment.start,'end':segment.end,'text':segment.text,
+                    'words':[{'word':w.word,'start':w.start,'end':w.end} for w in segment.words or []]})
+            return records,info
+        def report_attempts(attempts):
+            save(folder/'transcription-attempts.json',attempts)
+            last=attempts[-1]
+            print('[ASR ATTEMPT]',len(attempts),last,flush=True)
+        records,info,_=recognize_with_recovery(recognize,cfg['align_audio'],
+            cfg['vocal_reference'],language,report_attempts)
+        for record in records:print(record['text'],flush=True)
         if language is None:
             save(folder/'language.json',{'language':info.language,'probability':info.language_probability})
             print(f'Detected language: {info.language} ({info.language_probability:.0%})',flush=True)
@@ -545,6 +569,9 @@ def require_language(cfg):
 
 
 def run_stage(stage,cfg,folder,args):
+    if stage in ('run', 'separate', 'preview', 'render', 'export', 'clip'):
+        from content_gate import require_content_screen
+        require_content_screen(cfg['vocal_reference'])
     if stage=='separate':
         separate(cfg,folder)
     elif stage=='audit':

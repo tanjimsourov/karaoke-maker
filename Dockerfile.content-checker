@@ -1,0 +1,10 @@
+FROM python:3.11-slim-bookworm
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg libsndfile1 libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*
+COPY tools/library_analysis/requirements.txt /app/requirements.txt
+RUN python -m pip install --no-cache-dir torch==2.10.0 torchvision==0.25.0 --index-url https://download.pytorch.org/whl/cu128 && python -m pip install --no-cache-dir -r requirements.txt && python -m pip install --no-cache-dir --no-deps nudenet==3.4.2 && python -c "import torch, transformers, onnxruntime, nudenet, cv2, openpyxl; assert 'CUDAExecutionProvider' in onnxruntime.get_available_providers()"
+COPY tools /app/tools
+COPY config /app/config
+ENV PYTHONUNBUFFERED=1 HF_HUB_DISABLE_TELEMETRY=1
+ENTRYPOINT ["python", "tools/analyze_library.py"]
+CMD ["run", "--check"]

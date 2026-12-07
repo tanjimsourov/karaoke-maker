@@ -43,3 +43,14 @@ tools/ffmpeg/
 
 /docker-data/
 .env.backup-*
+
+# GPU deployment secrets and persistent runtime
+.env.gpu
+.env.batch-api
+/batch-data/
+cloud-runtime/
+
+config/ftp-gpu.private.json
+
+# GPU rental snapshots contain plaintext FTP credentials (batch_loop.sh) - never track
+deployment/gpu-snapshot-*/

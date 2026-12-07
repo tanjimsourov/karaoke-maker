@@ -1,0 +1,138 @@
+name: voxnova-gpu
+x-environment: &environment
+  CLOUD_PLAYER_ENABLED: ${CLOUD_PLAYER_ENABLED:-true}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+  REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD}
+  CLOUD_JWT_SECRET: ${CLOUD_JWT_SECRET:?Set CLOUD_JWT_SECRET}
+  CLOUD_ADMIN_SECRET: ${CLOUD_ADMIN_SECRET:?Set CLOUD_ADMIN_SECRET}
+  CLOUD_BUCKET: ${CLOUD_BUCKET:?Set CLOUD_BUCKET}
+  CLOUD_S3_ENDPOINT: ${CLOUD_S3_ENDPOINT:-}
+  AWS_DEFAULT_REGION: ${AWS_DEFAULT_REGION:-eu-central-1}
+  AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:?Set AWS_ACCESS_KEY_ID}
+  AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:?Set AWS_SECRET_ACCESS_KEY}
+x-logging: &logging
+  driver: json-file
+  options: {max-size: 10m, max-file: '2'}
+x-worker: &worker
+  image: voxnova-gpu:local
+  build: {context: ., dockerfile: Dockerfile.gpu}
+  environment:
+    <<: *environment
+    NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
+    KARAOKE_CLOUD_HOST: '1'
+    CLOUD_SCRATCH: /scratch
+    CLOUD_BACKGROUND: ${CLOUD_BACKGROUND:-assets/audio-bg/6.jpeg}
+    CLOUD_ENCODER: ${CLOUD_ENCODER:-auto}
+    CLOUD_THREADS: ${CLOUD_THREADS:-2}
+    KARAOKE_LOGO: ${KARAOKE_LOGO:-/app/assets/logo-karaoke-cmyk-transparent.png}
+    CONTENT_FLAG_ACTION: ${CONTENT_FLAG_ACTION:-blur}
+    KARAOKE_COUNTDOWN_STYLE: ${KARAOKE_COUNTDOWN_STYLE:-arc}
+    KARAOKE_COUNTDOWN_COLOUR: ${KARAOKE_COUNTDOWN_COLOUR:-#BB3794}
+    KARAOKE_HIGHLIGHT_COLOUR: ${KARAOKE_HIGHLIGHT_COLOUR:-#FFA500}
+    OMP_NUM_THREADS: ${CLOUD_THREADS:-2}
+    MKL_NUM_THREADS: ${CLOUD_THREADS:-2}
+    OPENBLAS_NUM_THREADS: ${CLOUD_THREADS:-2}
+  volumes:
+    - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/models:/app/models
+    - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/scratch:/scratch
+    - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/reports:/app/reports
+  gpus: all
+  init: true
+  restart: unless-stopped
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  logging: *logging
+  depends_on:
+    init-db: {condition: service_completed_successfully}
+    init-storage: {condition: service_completed_successfully}
+    init-models: {condition: service_completed_successfully}
+services:
+  database:
+    image: postgres:16.8-bookworm
+    environment:
+      POSTGRES_USER: karaoke
+      POSTGRES_DB: karaoke
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes: ['${CLOUD_RUNTIME_DIR:-./cloud-runtime}/postgres:/var/lib/postgresql/data']
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U karaoke -d karaoke']
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+    logging: *logging
+  redis:
+    image: redis:7.4.3-bookworm
+    environment: {REDIS_PASSWORD: '${REDIS_PASSWORD:?Set REDIS_PASSWORD}'}
+    command: [sh, -c, 'exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"']
+    volumes: ['${CLOUD_RUNTIME_DIR:-./cloud-runtime}/redis:/data']
+    restart: unless-stopped
+    logging: *logging
+  init-db:
+    image: voxnova-control:local
+    build: {context: ., dockerfile: Dockerfile.control}
+    environment: *environment
+    command: [python, -m, cloud.cli, init-db]
+    depends_on:
+      database: {condition: service_healthy}
+    logging: *logging
+  init-storage:
+    image: python:3.11-slim-bookworm
+    user: '0:0'
+    volumes:
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/models:/models
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/scratch:/scratch
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/reports:/app/reports
+    command: [python, -c, 'import os; os.chown("/models",10001,10001); os.chown("/scratch",10001,10001); os.chown("/app/reports",10001,10001)']
+  api:
+    image: voxnova-control:local
+    build: {context: ., dockerfile: Dockerfile.control}
+    environment: *environment
+    ports: ['127.0.0.1:8099:8000']
+    depends_on:
+      init-db: {condition: service_completed_successfully}
+    restart: unless-stopped
+    logging: *logging
+  dispatcher:
+    image: voxnova-control:local
+    environment: *environment
+    command: [celery, -A, 'cloud.tasks:app', worker, -B, -Q, control, --concurrency=1, --loglevel=INFO]
+    depends_on:
+      init-db: {condition: service_completed_successfully}
+      redis: {condition: service_started}
+    restart: unless-stopped
+    logging: *logging
+  init-models:
+    image: voxnova-gpu:local
+    build: {context: ., dockerfile: Dockerfile.gpu}
+    command: [/app/.venv-screen/bin/python, /app/tools/check_content.py, prepare]
+    volumes:
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/models:/app/models
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/reports:/app/reports
+    depends_on:
+      init-storage: {condition: service_completed_successfully}
+  gpu-worker:
+    <<: *worker
+    cpus: ${GPU_WORKER_CPUS:-8}
+    mem_limit: ${GPU_WORKER_MEMORY:-24g}
+  cpu-worker:
+    <<: *worker
+    command: [/app/.venv-zoom/bin/python, -m, celery, -A, 'cloud.tasks:app', worker, -Q, cpu, '--concurrency=${CPU_WORKERS:-2}', --loglevel=INFO]
+    cpus: ${CPU_WORKER_CPUS:-4}
+    mem_limit: ${CPU_WORKER_MEMORY:-8g}
+
+  ftp-bridge:
+    profiles: [ftp]
+    image: voxnova-control:local
+    env_file: ['${CLOUD_ENV_FILE:-.env.gpu}']
+    environment:
+      <<: *environment
+      CLOUD_API_URL: http://api:8000
+      CLOUD_INTERNAL_API: 'true'
+      CLOUD_SCRATCH: /scratch
+    command: [python, -m, cloud.ftp_bridge]
+    volumes: ['${CLOUD_RUNTIME_DIR:-./cloud-runtime}/scratch:/scratch']
+    depends_on:
+      init-storage: {condition: service_completed_successfully}
+      api: {condition: service_started}
+    restart: 'no'
+    logging: *logging

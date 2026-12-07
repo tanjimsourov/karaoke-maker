@@ -58,7 +58,9 @@ def reference_logo_filter(seconds,scale=1,style=None,colour=None):
     size=round(420*scale);canvas=round(500*scale);pad=(canvas-size)//2
     angle='mod(atan2(Y-H/2,X-W/2)+PI/2+2*PI,2*PI)'
     ring=f'between(hypot(X-W/2,Y-H/2),{231*scale:g},{239*scale:g})'
-    ring+=f'*gte({angle},2*PI*T/{seconds:.3f})' if style=='arc' else f'*lt(T,{seconds:.3f})'
+    # Both styles begin as a full round ring and close as the countdown runs.
+    # Keep "circle" for existing job configurations that request that shape.
+    ring+=f'*gte({angle},2*PI*T/{seconds:.3f})'
     alpha=f'max(alpha(X,Y),255*{ring})'
     channels={c:f'if({ring},{int(colour[1+2*i:3+2*i],16)},{c}(X,Y))' for i,c in enumerate('rgb')}
     return (f'scale={size}:{size},format=rgba,pad={canvas}:{canvas}:{pad}:{pad}:color=black@0,'

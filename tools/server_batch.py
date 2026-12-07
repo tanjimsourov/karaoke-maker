@@ -326,7 +326,7 @@ def main():
     p.add_argument('--retry-failed',action=argparse.BooleanOptionalAction,default=True)
     p.add_argument('--attempts',type=int,default=int(os.getenv('KARAOKE_SERVER_ATTEMPTS','2')))
     p.add_argument('--limit',type=int,default=0)
-    p.add_argument('--workers',type=int,default=int(os.getenv('KARAOKE_SERVER_WORKERS','3')))
+    p.add_argument('--workers',type=int,default=int(os.getenv('KARAOKE_SERVER_WORKERS','3')),choices=(1,2,4,8,16,24,32))
     p.add_argument('--cleanup-song',action=argparse.BooleanOptionalAction,default=True)
     args=p.parse_args()
     if args.source_type not in SOURCE_TYPES:p.error('Invalid KARAOKE_SOURCE_TYPE')
@@ -336,7 +336,7 @@ def main():
     output=(args.output_dir or Path(os.getenv('KARAOKE_SERVER_OUTPUT_DIR',str(root/'karaoke')))).resolve()
     if not root.is_dir():p.error('Input directory does not exist: '+str(root))
     if output==root or not output.is_relative_to(root):p.error('Output must be a subfolder of the input root')
-    if not 1<=args.workers<=6 or not 1<=args.threads<=8 or not 1<=args.attempts<=3 or args.settle_seconds<0 or args.limit<0:p.error('Invalid worker/thread/attempt/settle/limit setting')
+    if not 1<=args.workers<=32 or not 1<=args.threads<=8 or not 1<=args.attempts<=3 or args.settle_seconds<0 or args.limit<0:p.error('Invalid worker/thread/attempt/settle/limit setting')
     extra=json.loads(os.getenv('KARAOKE_EXTRA_INPUT_DIRS','[]'))
     if not isinstance(extra,list) or any(not isinstance(v,str) or not v for v in extra):p.error('KARAOKE_EXTRA_INPUT_DIRS must be a JSON list of paths')
     roots=[root]+[Path(v).resolve() for v in [*extra,*args.extra_input_dir]]

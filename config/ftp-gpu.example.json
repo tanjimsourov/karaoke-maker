@@ -1,0 +1,30 @@
+{
+  "host": "185.183.33.18",
+  "port": 2157,
+  "tls": false,
+  "user_env": "KARAOKE_FTP_USER",
+  "password_env": "KARAOKE_FTP_PASSWORD",
+  "tenant_id": "pilot",
+  "input_folders": [
+    "/Afterdark Aug 2026/MP4",
+    "/Basic & More Christmas/MP4",
+    "/Basic & More Danish/MP4",
+    "/Basic & More Danish/MP4/karaoke",
+    "/Basic & More International/MP4",
+    "/Basic & More Mellow & Chill/MP4",
+    "/Basic & More Mellow (Actual Playlist)/MP4",
+    "/Bestseller ONLY/MP4"
+  ],
+  "extensions": [
+    ".mp4"
+  ],
+  "source_type": "mp4",
+  "output_naming": "song",
+  "language": "da",
+  "model": "htdemucs",
+  "workers": 10,
+  "limit": 10,
+  "gpu_slots": 2,
+  "threads": 2,
+  "max_wait_hours": 24
+}

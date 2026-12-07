@@ -216,6 +216,9 @@ def align(cfg, work):
         checkpoint=Path(torch.hub.get_dir())/'checkpoints/wav2vec2_fairseq_large_lv60k_asr_ls960.pth'
         loading=mapped_checkpoint_load(torch,checkpoint)
     from phrase_alignment import incremental
+    from alignment_recovery import recover
+    original_path = work/'transcript.whisper.json'
+    originals = read(original_path) if original_path.is_file() else []
     from model_reuse import get
     loaded=[]
     def one(segment):
@@ -225,12 +228,14 @@ def align(cfg, work):
                     lambda:whisperx.load_align_model(language_code=cfg.get('language','en'),device=device,
                                                      model_name=cfg.get('alignment_model')))
             loaded.extend([model,metadata,audio(cfg.get('align_audio',cfg['vocal_reference']))])
-        return whisperx.align([segment],loaded[0],loaded[1],loaded[2],device,
-                              return_char_alignments=False)['segments']
+        result = whisperx.align([segment],loaded[0],loaded[1],loaded[2],device,
+                               return_char_alignments=False)['segments']
+        return recover(result, segment, originals)
     binding={'audio':digest(cfg.get('align_audio',cfg['vocal_reference'])),
              'language':cfg.get('language','en'),'model':cfg.get('alignment_model'),
              'whisperx':importlib.metadata.version('whisperx'),
-             'code':digest(__file__)}
+             'code':digest(__file__),
+             'asr_words':digest(original_path) if original_path.is_file() else None}
     rows,stats=incremental(transcript,binding,work/'phrase-alignment',one)
     save(work/'aligned.json',rows)
     save(work/'phrase-alignment-report.json',stats)
@@ -471,6 +476,8 @@ def main():
         parser.error('--config required')
     cfg, work = paths(args.config)
     require_inputs(cfg)
+    from content_gate import require_content_screen
+    require_content_screen(cfg['zoom_video'])
     if args.stage == 'prepare':
         prepare(cfg, work)
     elif args.stage == 'align':

@@ -1,0 +1,27 @@
+﻿services:
+  karaoke-batch-api:
+    build:
+      context: .
+      dockerfile: Dockerfile.batch-api
+    image: smc-karaoke-batch-api:local
+    init: true
+    restart: unless-stopped
+    gpus: all
+    ports:
+      - "${BATCH_API_BIND:-127.0.0.1}:8081:8081"
+    env_file: .env.batch-api
+    environment:
+      BATCH_API_DATA: /app/batch-data
+      KARAOKE_SERVER_THREADS: "${KARAOKE_SERVER_THREADS:-2}"
+      KARAOKE_LANGUAGE: "${KARAOKE_LANGUAGE:-da}"
+    volumes:
+      - ${BATCH_DATA_DIR:-./batch-data}:/app/batch-data
+      - ${BATCH_MODEL_DIR:-./docker-data/models}:/app/models
+      - ${BATCH_WORK_DIR:-./docker-data/batch-work}:/app/work
+      - ${BATCH_OUTPUT_DIR:-./docker-data/batch-output}:/app/out
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    logging:
+      driver: local
+      options: {max-size: "20m", max-file: "3"}
+

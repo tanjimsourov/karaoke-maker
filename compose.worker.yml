@@ -1,0 +1,79 @@
+# Remote GPU node: control/database/broker remain on the private control host.
+name: voxnova-worker
+services:
+  init-storage:
+    image: python:3.11-slim-bookworm
+    user: '0:0'
+    volumes:
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/models:/models
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/scratch:/scratch
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/reports:/app/reports
+    command: [python, -c, 'import os; os.chown("/models",10001,10001); os.chown("/scratch",10001,10001); os.chown("/app/reports",10001,10001)']
+  init-models:
+    image: voxnova-gpu:local
+    build: {context: ., dockerfile: Dockerfile.gpu}
+    command: [/app/.venv-screen/bin/python, /app/tools/check_content.py, prepare]
+    volumes:
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/models:/app/models
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/reports:/app/reports
+    depends_on:
+      init-storage: {condition: service_completed_successfully}
+  gpu-worker:
+    image: voxnova-gpu:local
+    build: {context: ., dockerfile: Dockerfile.gpu}
+    env_file: ['${CLOUD_ENV_FILE:-.env.gpu}']
+    environment:
+      CLOUD_DATABASE_URL: ${CLOUD_DATABASE_URL:?Set private database URL}
+      CLOUD_BROKER_URL: ${CLOUD_BROKER_URL:?Set private broker URL}
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
+      KARAOKE_CLOUD_HOST: '1'
+      CLOUD_SCRATCH: /scratch
+      OMP_NUM_THREADS: ${CLOUD_THREADS:-2}
+      MKL_NUM_THREADS: ${CLOUD_THREADS:-2}
+      OPENBLAS_NUM_THREADS: ${CLOUD_THREADS:-2}
+    volumes:
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/models:/app/models
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/scratch:/scratch
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/reports:/app/reports
+    gpus: all
+    cpus: ${GPU_WORKER_CPUS:-8}
+    mem_limit: ${GPU_WORKER_MEMORY:-24g}
+    init: true
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    depends_on:
+      init-storage: {condition: service_completed_successfully}
+      init-models: {condition: service_completed_successfully}
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: '2'}
+  cpu-worker:
+    image: voxnova-gpu:local
+    build: {context: ., dockerfile: Dockerfile.gpu}
+    env_file: ['${CLOUD_ENV_FILE:-.env.gpu}']
+    environment:
+      CLOUD_DATABASE_URL: ${CLOUD_DATABASE_URL:?Set private database URL}
+      CLOUD_BROKER_URL: ${CLOUD_BROKER_URL:?Set private broker URL}
+      CLOUD_SCRATCH: /scratch
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
+      KARAOKE_CLOUD_HOST: '1'
+      OMP_NUM_THREADS: ${CLOUD_THREADS:-2}
+      MKL_NUM_THREADS: ${CLOUD_THREADS:-2}
+      OPENBLAS_NUM_THREADS: ${CLOUD_THREADS:-2}
+    command: [/app/.venv-zoom/bin/python, -m, celery, -A, 'cloud.tasks:app', worker, -Q, cpu, '--concurrency=${CPU_WORKERS:-2}', --loglevel=INFO]
+    volumes:
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/models:/app/models
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/scratch:/scratch
+      - ${CLOUD_RUNTIME_DIR:-./cloud-runtime}/reports:/app/reports
+    gpus: all
+    cpus: ${CPU_WORKER_CPUS:-4}
+    mem_limit: ${CPU_WORKER_MEMORY:-8g}
+    init: true
+    restart: unless-stopped
+    depends_on:
+      init-storage: {condition: service_completed_successfully}
+      init-models: {condition: service_completed_successfully}
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: '2'}

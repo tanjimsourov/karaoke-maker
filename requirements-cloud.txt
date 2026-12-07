@@ -1,0 +1,11 @@
+fastapi==0.115.12
+uvicorn==0.34.2
+SQLAlchemy==2.0.40
+psycopg[binary]==3.2.9
+celery[redis]==5.5.2
+boto3==1.38.23
+PyJWT==2.10.1
+prometheus-client==0.22.0
+httpx==0.28.1
+pyphen==0.17.2
+flower==2.0.1

@@ -41,6 +41,138 @@ class Remote:
 
 
 class BatchTests(unittest.TestCase):
+    def test_song_output_naming_has_no_batch_or_version_suffix(self):
+        with tempfile.TemporaryDirectory() as temp,patch.object(batch,'ROOT',Path(temp)):
+            remote=Remote()
+            def converter(source,cfg):
+                result=source.parent/'output.mp4';result.write_bytes(b'video');return result
+            cfg={'input_folder':'/music','output_naming':'song','output_version':'Blur v1'}
+            self.assertEqual(batch.run(cfg,remote,converter),0)
+            self.assertIn('/music/karaoke/song - Karaoke.mp4',remote.files)
+            self.assertEqual(batch.run(cfg,remote,converter),0)
+
+    def test_locked_existing_output_is_not_treated_as_missing(self):
+        remote=batch.Remote({})
+        with patch.object(remote,'digest',side_effect=ftplib.error_perm('550 File is being used by another process.')),patch.object(remote,'retry') as retry:
+            with self.assertRaises(ftplib.error_perm):remote.upload(Path('unused.mp4'),'/music/karaoke/existing.mp4')
+            retry.assert_not_called()
+
+    def test_iis_file_lock_retries_but_permission_denied_does_not(self):
+        remote=batch.Remote({})
+        with patch.object(remote,'connection') as connection,patch.object(batch.time,'sleep') as sleep:
+            from unittest.mock import Mock
+            operation=Mock(side_effect=[ftplib.error_perm('550 The process cannot access the file because it is being used by another process.'),'ok'])
+            self.assertEqual(remote.retry(operation),'ok')
+            self.assertEqual(operation.call_count,2)
+            sleep.assert_called_once_with(5)
+            operation=Mock(side_effect=ftplib.error_perm('550 Access denied'))
+            with self.assertRaises(ftplib.error_perm):remote.retry(operation)
+            self.assertEqual(operation.call_count,1)
+
+    def test_upload_failure_resumes_render_even_with_failed_cleanup(self):
+        with tempfile.TemporaryDirectory() as temp,patch.object(batch,'ROOT',Path(temp)):
+            remote=Remote();remote.fail_upload=True;calls=[]
+            def converter(source,cfg):
+                calls.append(source)
+                result=source.parent/'output.mp4';result.write_bytes(b'video');return result
+            cfg={'input_folder':'/music','cleanup_failed':True}
+            self.assertEqual(batch.run(cfg,remote,converter),2)
+            self.assertEqual(len(list(Path(temp).rglob('rendered.json'))),1)
+            remote.fail_upload=False
+            self.assertEqual(batch.run(cfg,remote,converter),0)
+            self.assertEqual(len(calls),1)
+            self.assertEqual(list((Path(temp)/'work/ftp-cloud').iterdir()),[])
+
+    def test_changed_recipe_after_failed_upload_uses_separate_export_workspace(self):
+        with tempfile.TemporaryDirectory() as temp,patch.object(batch,'ROOT',Path(temp)):
+            remote=Remote();remote.fail_upload=True
+            def converter(source,cfg):
+                result=source.parent/'output.mp4'
+                if result.exists():raise RuntimeError('Different staged export already exists')
+                result.write_bytes(cfg['countdown_colour'].encode());return result
+            cfg={'input_folder':'/music','countdown_colour':'#FFFFFF'}
+            self.assertEqual(batch.run(cfg,remote,converter),2)
+            remote.fail_upload=False
+            self.assertEqual(batch.run({**cfg,'countdown_colour':'#BB3794'},remote,converter),0)
+
+    def test_changed_render_settings_preserve_old_output_and_reconvert(self):
+        with tempfile.TemporaryDirectory() as temp,patch.object(batch,'ROOT',Path(temp)):
+            remote=Remote();calls=[]
+            def converter(source,cfg):
+                calls.append(cfg['countdown_colour'])
+                result=source.parent/'output.mp4'
+                result.write_bytes(cfg['countdown_colour'].encode());return result
+            cfg={'input_folder':'/music','countdown_colour':'#FFFFFF'}
+            self.assertEqual(batch.run(cfg,remote,converter),0)
+            old={p:b for p,b in remote.files.items() if p.endswith('.mp4') and p!='/music/song.mp4'}
+            self.assertEqual(batch.run(cfg,remote,converter),0)
+            self.assertEqual(len(calls),1)
+            self.assertEqual(batch.run({**cfg,'countdown_colour':'#BB3794'},remote,converter),0)
+            self.assertEqual(len(calls),2)
+            self.assertTrue(all(remote.files[p]==b for p,b in old.items()))
+            self.assertEqual(len([p for p in remote.files if p.endswith('.mp4')]),3)
+
+    def test_receipt_without_source_checksum_does_not_skip(self):
+        with tempfile.TemporaryDirectory() as temp,patch.object(batch,'ROOT',Path(temp)):
+            remote=Remote()
+            calls=[]
+            def converter(source,cfg):
+                calls.append(source)
+                result=source.parent/'output.mp4';result.write_bytes(b'video');return result
+            cfg={'input_folder':'/music'}
+            self.assertEqual(batch.run(cfg,remote,converter),0)
+            receipt_path=next(p for p in remote.files if p.endswith('.json'))
+            receipt=json.loads(remote.files[receipt_path]);receipt.pop('source_sha256')
+            remote.files[receipt_path]=json.dumps(receipt).encode()
+            self.assertEqual(batch.run(cfg,remote,converter),0)
+            self.assertEqual(len(calls),2)
+
+    def test_folderwise_finishes_one_folder_before_next(self):
+        import threading
+        class Tree(Remote):
+            def __init__(self):
+                super().__init__();self.files={p:b'source' for p in ('/music/a/one.mp4','/music/a/two.mp4','/music/b/three.mp4')}
+            def list(self,folder):
+                if folder=='/music':return [('b',{'type':'dir'}),('a',{'type':'dir'})]
+                if folder=='/music/b' and not {'one.mp4','two.mp4'}.issubset(completed):
+                    raise AssertionError('Next folder was scanned before current folder finished')
+                return [(Path(p).name,{'type':'file','size':'6','modify':'1'}) for p in self.files if str(Path(p).parent).replace('\\','/')==folder]
+        with tempfile.TemporaryDirectory() as temp,patch.object(batch,'ROOT',Path(temp)):
+            completed=[];barrier=threading.Barrier(2);guard=threading.Lock()
+            def convert(source,cfg):
+                if source.name in ('one.mp4','two.mp4'):barrier.wait(timeout=5)
+                else:self.assertEqual(set(completed),{'one.mp4','two.mp4'})
+                with guard:completed.append(source.name)
+                result=source.parent/'output.mp4';result.write_bytes(b'video');return result
+            self.assertEqual(batch.run({'input_folder':'/music','output_layout':'beside-source','folder_wise':True,'workers':2},Tree(),convert),0)
+
+    def test_iis_encoding_fallback_preserves_danish_letters(self):
+        from contextlib import nullcontext
+        remote=batch.Remote({})
+        def listing(ftp):return b'\xf8'.decode(remote._encoding)
+        with patch.object(remote,'connection',side_effect=lambda:nullcontext(object())):
+            self.assertEqual(remote.retry(listing),'ø')
+        self.assertEqual(remote._encoding,'cp1252')
+
+    def test_explicit_utf8_never_silently_changes_encoding(self):
+        from contextlib import nullcontext
+        remote=batch.Remote({'encoding':'utf-8'})
+        with patch.object(remote,'connection',side_effect=lambda:nullcontext(object())):
+            with self.assertRaises(UnicodeDecodeError):remote.retry(lambda ftp:b'\xf8'.decode(remote._encoding))
+
+    def test_failure_reason_survives_song_cleanup(self):
+        with tempfile.TemporaryDirectory() as temp,patch.object(batch,'ROOT',Path(temp)):
+            errors=[]
+            def converter(source,cfg):
+                folder=source.parent/'generated/jobs/song';folder.mkdir(parents=True)
+                (folder/'state.json').write_text(json.dumps({'error':'No transcript detected'}))
+                raise RuntimeError('child exited 1')
+            cfg={'input_folder':'/music','cleanup_failed':True,
+                 'failure_callback':lambda source,detail:errors.append(detail)}
+            self.assertEqual(batch.run(cfg,Remote(),converter),2)
+            self.assertEqual(errors[0]['reason'],'No transcript detected')
+            self.assertFalse(list(Path(temp).rglob('state.json')))
+
     def test_random_background_excludes_wrong_aspect_and_small_images(self):
         from PIL import Image
         with tempfile.TemporaryDirectory() as temp:
@@ -52,27 +184,27 @@ class BatchTests(unittest.TestCase):
             for _ in range(5):
                 self.assertEqual(batch.select_background({'background_folder':str(root)}),str(root/'good.jpg'))
 
-    def test_five_song_queue_runs_jobs_together_and_cleans_each(self):
+    def test_ten_song_queue_runs_jobs_together_and_cleans_each(self):
         import threading
         class Five(Remote):
             def __init__(self):
-                super().__init__();self.files={'/music/song%d.mp4'%i:b'source' for i in range(5)}
+                super().__init__();self.files={'/music/song%d.mp4'%i:b'source' for i in range(10)}
             def list(self,folder):
-                if folder=='/music':return [('song%d.mp4'%i,{'type':'file','size':'6','modify':'1'}) for i in range(5)]
+                if folder=='/music':return [('song%d.mp4'%i,{'type':'file','size':'6','modify':'1'}) for i in range(10)]
                 raise AssertionError(folder)
         with tempfile.TemporaryDirectory() as temp,patch.object(batch,'ROOT',Path(temp)):
-            barrier=threading.Barrier(5);guard=threading.Lock();active=peak=0
+            barrier=threading.Barrier(10);guard=threading.Lock();active=peak=0
             def converter(source,config):
                 nonlocal active,peak
                 with guard:active+=1;peak=max(peak,active)
-                barrier.wait(timeout=5)
+                barrier.wait(timeout=10)
                 result=source.parent/('done-'+source.stem+'.mp4');result.write_bytes(b'video')
                 with guard:active-=1
                 return result
             remote=Five()
-            code=batch.run({'input_folder':'/music','output_folder':'/music/karaoke','workers':5},remote,converter)
-            self.assertEqual(code,0);self.assertEqual(peak,5)
-            self.assertEqual(len([n for n in remote.files if '/karaoke/' in n and n.endswith('.mp4')]),5)
+            code=batch.run({'input_folder':'/music','output_folder':'/music/karaoke','workers':10,'gpu_slots':2},remote,converter)
+            self.assertEqual(code,0);self.assertEqual(peak,10)
+            self.assertEqual(len([n for n in remote.files if '/karaoke/' in n and n.endswith('.mp4')]),10)
             self.assertFalse(list((Path(temp)/'work/ftp-cloud').glob('*')))
 
     def test_iis_without_mlsd_lists_files_and_directories(self):
@@ -111,7 +243,9 @@ class BatchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp,patch.object(batch,'ROOT',Path(temp)):
             remote=Remote();remote.fail_upload=True
             cfg={'input_folder':'/music','output_folder':'/music/karaoke','cleanup_failed':True}
-            self.assertEqual(batch.run(cfg,remote,lambda source,config:source),2)
+            def broken_converter(source,config):
+                raise RuntimeError('Conversion failed before export')
+            self.assertEqual(batch.run(cfg,remote,broken_converter),2)
             self.assertFalse(list(Path(temp).rglob('song.mp4')))
             self.assertFalse(list(Path(temp).rglob('error.txt')))
             self.assertFalse(any(name.endswith('.json') for name in remote.files))
@@ -154,10 +288,11 @@ class BatchTests(unittest.TestCase):
                 self.assertEqual(job['background'],str(image))
                 self.assertEqual(job['language'],'da')
                 self.assertEqual(job['source'],str(source))
+                self.assertEqual(job['render']['encoder'],'h264_nvenc')
                 output=Path(kwargs['env']['KARAOKE_OUTPUT_DIR']);output.mkdir()
                 (output/'result_Karaoke.mp4').write_bytes(b'video')
             with patch('ftp_cloud_batch.subprocess.run',side_effect=worker),patch('server_batch.verify_existing'):
-                result=batch.convert(source,{'background':str(image),'language':'da'})
+                result=batch.convert(source,{'background':str(image),'language':'da','encoder':'h264_nvenc'})
             self.assertEqual(result.read_bytes(),b'video')
             self.assertIn('--automatic-export',commands[0])
             self.assertNotIn('--draft-export',commands[0])
@@ -176,9 +311,53 @@ class BatchTests(unittest.TestCase):
             self.assertFalse(calls[0].parent.exists())
             self.assertEqual(batch.run(config, remote, convert), 0)
             self.assertEqual(len(calls), 1)
-            del remote.files['/music/karaoke/karaoke.mp4']
+            destination=next(p for p in remote.files if p.startswith('/music/karaoke/') and p.endswith('.mp4'))
+            del remote.files[destination]
             self.assertEqual(batch.run(config, remote, convert), 0)
             self.assertEqual(len(calls), 2)
+
+    def test_monitor_callback_failure_does_not_block_published_cleanup(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(batch, 'ROOT', Path(temp)):
+            remote=Remote();jobs=[]
+            def convert(source,config):
+                jobs.append(source.parent)
+                result=source.parent/'finished.mp4';result.write_bytes(b'video');return result
+            def callback(receipt):
+                raise OSError('monitor unavailable')
+            cfg={'input_folder':'/music','output_folder':'/music/karaoke',
+                 'completed_callback':callback}
+            self.assertEqual(batch.run(cfg,remote,convert),0)
+            self.assertFalse(jobs[0].exists())
+            self.assertTrue(any(p.endswith('.json') for p in remote.files))
+            self.assertEqual(batch.run(cfg,remote,convert),0)
+            self.assertEqual(len(jobs),1)
+
+    def test_failure_monitor_error_does_not_prevent_cleanup(self):
+        with tempfile.TemporaryDirectory() as temp, patch.object(batch, 'ROOT', Path(temp)):
+            remote=Remote();jobs=[]
+            def convert(source,config):
+                jobs.append(source.parent)
+                raise ValueError('conversion failed')
+            def callback(source,detail):
+                raise OSError('monitor unavailable')
+            cfg={'input_folder':'/music','output_folder':'/music/karaoke',
+                 'failure_callback':callback,'cleanup_failed':True}
+            self.assertEqual(batch.run(cfg,remote,convert),2)
+            self.assertFalse(jobs[0].exists())
+            self.assertFalse(any(p.endswith('.json') for p in remote.files))
+
+    def test_new_output_version_preserves_previous_video(self):
+        with tempfile.TemporaryDirectory() as temp,patch.object(batch,'ROOT',Path(temp)):
+            remote=Remote()
+            def convert(source,config):
+                result=source.parent/'finished.mp4';result.write_bytes(config.get('output_version','old').encode())
+                return result
+            cfg={'input_folder':'/music','output_layout':'beside-source'}
+            self.assertEqual(batch.run(cfg,remote,convert),0)
+            old={p:v for p,v in remote.files.items() if '/karaoke/' in p and p.endswith('.mp4')}
+            self.assertEqual(batch.run({**cfg,'output_version':'Blur v1'},remote,convert),0)
+            for p,v in old.items():self.assertEqual(remote.files[p],v)
+            self.assertTrue(any(p.endswith(' - Blur v1.mp4') for p in remote.files))
 
     def test_failed_upload_keeps_local_data_and_does_not_mark_complete(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(batch, 'ROOT', Path(temp)):

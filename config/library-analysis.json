@@ -1,0 +1,73 @@
+{
+  "source_folder": "../inputs",
+  "output_folder": "../reports/library-analysis",
+  "temp_folder": "../tmp/library-analysis",
+  "recursive": true,
+  "extensions": [
+    ".mp4",
+    ".mkv",
+    ".mov",
+    ".avi",
+    ".webm",
+    ".m4v",
+    ".mp3",
+    ".wav",
+    ".flac",
+    ".m4a"
+  ],
+  "batch_size": 1000,
+  "ffmpeg": "ffmpeg",
+  "ffprobe": "ffprobe",
+  "ffmpeg_threads": 2,
+  "ffmpeg_timeout_seconds": 1800,
+  "max_duration_seconds": 3600,
+  "max_attempts": 3,
+  "policy_version": "smc-family-1",
+  "taxonomy_file": "../tools/library_analysis/taxonomy.json",
+  "visual": {
+    "sample_every_seconds": 2,
+    "max_frames_per_video": 1800,
+    "recheck_every_seconds": 1,
+    "recheck_radius_seconds": 4,
+    "max_second_pass_frames": 3600,
+    "nudenet": {
+      "enabled": true,
+      "device": "cuda:0",
+      "model_path": "../models/nudenet/320n.onnx",
+      "model_revision": "nudenet-3.4.2-320n",
+      "inference_resolution": 320,
+      "review_score_threshold": 0.3
+    },
+    "violence": {
+      "enabled": true,
+      "backend": "transformers_qwen",
+      "device": "cuda:0",
+      "model_dir": "../models/qwen2.5-vl-7b",
+      "model_revision": "cc594898137f460bfe9f0759e9844b3ce807cfb5",
+      "min_pixels": 200704,
+      "max_pixels": 401408,
+      "prompts": [
+        "physical_fighting",
+        "graphic_injury_or_weapon_attack"
+      ]
+    }
+  },
+  "music": {
+    "clap_enabled": true,
+    "clap_model_path": "../models/clap",
+    "clap_model_id": "laion/clap-htsat-unfused",
+    "clap_revision": "recorded_in_model_manifest",
+    "device": "cuda:0",
+    "torch_threads": 2,
+    "positions": [
+      0.2,
+      0.5,
+      0.8
+    ],
+    "feature_window_seconds": 30,
+    "clap_window_seconds": 10,
+    "top_k": 3,
+    "silence_rms_threshold": 1e-05,
+    "enabled": false
+  }
+}

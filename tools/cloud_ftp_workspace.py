@@ -46,7 +46,7 @@ def setup(compute):
     key=hashlib.sha256((compute+''.join((ROOT/name).read_text() for name in
         ('setup.py','requirements-zoom.txt','requirements-demucs.txt'))).encode()).hexdigest()
     receipt=ROOT/'models/cloud-setup.json'
-    if receipt.exists() and json.loads(receipt.read_text()).get('key')==key:
+    if all((ROOT/v/'bin/python').is_file() for v in ('.venv-zoom','.venv-demucs')) and receipt.exists() and json.loads(receipt.read_text()).get('key')==key:
         check_hardware(env,compute);print('[SETUP REUSED]',flush=True);return
     if compute=='cuda':
         subprocess.run(['nvidia-smi','--query-gpu=name,memory.total','--format=csv,noheader'],check=True)

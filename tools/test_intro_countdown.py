@@ -82,8 +82,9 @@ class IntroTests(unittest.TestCase):
                 '-vf',reference_logo_filter(2,.4,'circle','#00FF00'),'-frames:v','5','-f','rawvideo','-pix_fmt','rgba','-'],
                 capture_output=True,check=True).stdout
             frames=np.frombuffer(raw,dtype=np.uint8).reshape(5,200,200,4)
-            for index in (0,2,3):
-                self.assertEqual(tuple(frames[index,100,194]),(0,255,0,255))
+            self.assertEqual(tuple(frames[0,100,194]),(0,255,0,255))
+            self.assertEqual(int(frames[2,100,194,3]),0)
+            self.assertEqual(tuple(frames[2,100,6]),(0,255,0,255))
             self.assertEqual(int(frames[4,100,194,3]),0)
 
     def test_ring_mask_preserves_central_and_original_logo(self):
@@ -123,8 +124,11 @@ class IntroTests(unittest.TestCase):
                 self.assertTrue(pixel[0]>200 and pixel[1]<50 and pixel[2]<50,(when,pixel))
             raw=ff('-ss','0.1','-i',d/'render.mp4','-frames:v','1','-f','image2pipe','-vcodec','png','-').stdout
             im=Image.open(io.BytesIO(raw)).convert('RGB')
-            ring_pixels=[im.getpixel((160,y)) for y in range(14,18)]
+            ring_pixels=[im.getpixel((x,55)) for x in range(120,125)]
             self.assertTrue(any(p[0]<70 and p[1]>180 and p[2]>180 for p in ring_pixels),ring_pixels)
+            raw=ff('-ss','0.6','-i',d/'render.mp4','-frames:v','1','-f','image2pipe','-vcodec','png','-').stdout
+            middle=Image.open(io.BytesIO(raw)).convert('RGB')
+            self.assertTrue(all(p[1]<100 for p in (middle.getpixel((160,y)) for y in range(14,18))))
 
     def test_canonical_jobs_enable_intro_and_allow_opt_out(self):
         with tempfile.TemporaryDirectory() as temp:

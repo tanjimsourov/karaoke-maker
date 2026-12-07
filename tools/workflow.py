@@ -130,12 +130,47 @@ def normalize(job, base=ROOT):
 @contextmanager
 def lock(folder):
     folder.mkdir(parents=True, exist_ok=True); path = folder/'running.lock'
-    try:
-        with path.open('x') as f: f.write(str(os.getpid()))
-    except FileExistsError:
-        raise ValueError('Job is locked. Check the recorded PID before removing a stale lock: '+str(path))
+    from model_queue import model_slot
+    # Serialize metadata changes, not whole jobs. The OS releases this short
+    # registry guard after a crash, so two resumptions cannot steal each other's
+    # newly created PID marker.
+    with model_slot(root=ROOT,name='job-lock-registry',timeout=10):
+        if path.is_symlink():raise ValueError('Unsafe job lock: '+str(path))
+        if path.exists():
+            try:pid=int(path.read_text().strip())
+            except (OSError,ValueError):pid=None
+            if pid is None or process_alive(pid) is not False:
+                raise ValueError('Job is locked; recorded PID is active or cannot be verified: '+str(path))
+            path.unlink()
+            print('[RECOVER DEAD PROCESS LOCK]',str(path),flush=True)
+        with path.open('x') as f:f.write(str(os.getpid()))
     try: yield
-    finally: path.unlink()
+    finally:
+        with model_slot(root=ROOT,name='job-lock-registry',timeout=10):
+            if path.exists() and not path.is_symlink() and path.read_text().strip()==str(os.getpid()):path.unlink()
+
+
+def process_alive(pid):
+    """True/False when provable; None on permission/inspection failure."""
+    if not isinstance(pid,int) or not 0<pid<2**31:return None
+    if os.name=='nt':
+        import ctypes
+        from ctypes import wintypes
+        kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+        kernel.OpenProcess.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.DWORD]
+        kernel.OpenProcess.restype=wintypes.HANDLE
+        kernel.GetExitCodeProcess.argtypes=[wintypes.HANDLE,ctypes.POINTER(wintypes.DWORD)]
+        kernel.GetExitCodeProcess.restype=wintypes.BOOL
+        kernel.CloseHandle.argtypes=[wintypes.HANDLE]
+        handle=kernel.OpenProcess(0x1000,False,pid)
+        if not handle:return False if ctypes.get_last_error()==87 else None
+        try:
+            status=wintypes.DWORD()
+            return status.value==259 if kernel.GetExitCodeProcess(handle,ctypes.byref(status)) else None
+        finally:kernel.CloseHandle(handle)
+    try:os.kill(pid,0);return True
+    except ProcessLookupError:return False
+    except (PermissionError,OverflowError,OSError):return None
 
 
 def context(job, folder, strict_quality=True):
@@ -283,6 +318,29 @@ def check_branding(video,report):
     except BrandingDetected as exc:raise ReviewRequired(str(exc)) from exc
 
 
+def _scandir_timed(folder, timeout=20.0):
+    """Hard timeout on the top-level folder listing only (not stage recursion)."""
+    import threading
+    done = threading.Event()
+    exc = []
+
+    def _walk():
+        try:
+            with os.scandir(folder) as it:
+                for _ in it:
+                    pass
+        except BaseException:  # noqa: BLE001
+            exc.append(1)
+        finally:
+            done.set()
+
+    thr = threading.Thread(target=_walk, daemon=True)
+    thr.start()
+    if not done.wait(timeout):
+        raise TimeoutError('folder listing exceeded %ds: %s' % (timeout, folder))
+    if exc:
+        raise RuntimeError('scandir failed')
+
 def execute(stage, job, folder, args):
     from audio_cache import scope
     from stage_metrics import call
@@ -291,6 +349,14 @@ def execute(stage, job, folder, args):
         if stage == 'status':
             print(folder); print(read(folder/'state.json') if (folder/'state.json').exists() else 'new'); return
         call(folder,'preparation',preflight,job,folder)
+        if stage in ('run', 'separate', 'preview', 'render', 'export'):
+            from content_gate import require_content_screen
+            if Path(job['source']).suffix.lower() in {'.mp4', '.mkv', '.mov', '.avi', '.webm', '.m4v'}:
+                cleaned_background=call(folder, 'content_screening', require_content_screen, job['source'])
+                if cleaned_background and job['background']=='original':
+                    job['background']=str(cleaned_background)
+            else:
+                print('[CONTENT] Audio-only source: visual screening not applicable; lyrics are not safety-certified.', flush=True)
         background_worker = None
         if stage == 'run' and getattr(args, 'parallel_stages', False):
             from parallel_background import BackgroundJob

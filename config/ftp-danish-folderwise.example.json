@@ -1,0 +1,26 @@
+{
+    "host":  "ftp.example.com",
+    "port":  21,
+    "tls":  true,
+    "encoding":  "auto",
+    "user_env":  "KARAOKE_FTP_USER",
+    "password_env":  "KARAOKE_FTP_PASSWORD",
+    "input_folder":  "/Danish New",
+    "output_layout":  "beside-source",
+    "extensions":  [
+                       ".mp4"
+                   ],
+    "recursive":  true,
+    "folder_wise":  true,
+    "prefer_normalized":  true,
+    "require_gpu":  true,
+    "workers":  3,
+    "gpu_slots":  1,
+    "threads":  3,
+    "fps":  25,
+    "encoder":  "auto",
+    "language":  "auto",
+    "model":  "htdemucs",
+    "content_flag_action": "blur",
+    "output_version":  "Blur v1"
+}

@@ -1,0 +1,36 @@
+# One-line deployment:  cd /workspace/pro && docker compose up -d --build
+# Maintain only .env (credentials); everything else is code.
+services:
+  batch:
+    image: karaoke-batch:gpu
+    build:
+      context: .
+      dockerfile: Dockerfile.gpu-batch
+    container_name: karaoke-batch
+    gpus: all
+    init: true
+    restart: unless-stopped
+    shm_size: 8gb
+    pids_limit: 4096
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    environment:
+      KARAOKE_DEVICE: cuda
+      KARAOKE_CLOUD_HOST: "1"
+      KARAOKE_ALLOW_MODEL_DOWNLOAD: "1"
+      CONTENT_FLAG_ACTION: blur
+      CONTENT_CHECKER_CONFIG: config/content-checker.json
+      KARAOKE_COUNTDOWN_STYLE: arc
+      KARAOKE_COUNTDOWN_COLOUR: "#BB3794"
+      KARAOKE_HIGHLIGHT_COLOUR: "#FFA500"
+    volumes:
+      - ./config:/app/config
+      - ./deploy-data/work:/app/work
+      - ./deploy-data/out:/app/out
+      - ./deploy-data/logs:/app/logs
+      - ./deploy-data/models:/app/models
+    env_file:
+      - .env
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}

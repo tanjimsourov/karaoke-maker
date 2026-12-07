@@ -645,8 +645,8 @@ if args.intro_countdown:
         still_index=3+extra_inputs.count('-i')
         extra_inputs += ['-framerate',str(FPS),'-i',str(intro_still)]
         background_filter=background_filter.replace('[bg];','[bgraw];') + (
-            f'[{still_index}:v]{intro_cleanup}loop=loop=-1:size=1:start=0,setpts=N/({FPS}*TB),'
-            f'scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H},setsar=1[introbackground];'
+            f'[{still_index}:v]{intro_cleanup}scale={W}:{H}:force_original_aspect_ratio=increase,'
+            f'crop={W}:{H},setsar=1,loop=loop=-1:size=1:start=0,setpts=N/({FPS}*TB)[introbackground];'
             f"[bgraw][introbackground]overlay=0:0:enable='lt(t,{INTRO_DELAY:g})'[bg];"
         )
     background_label='bgx' if media_chains else 'bg'
@@ -657,9 +657,13 @@ if args.intro_countdown:
         raise ValueError('KARAOKE_INTRO_LOGO_SCALE must be between 0.1 and 1')
     if not 0 <= corner_margin_x <= 300 or not 0 <= corner_margin_y <= 300:
         raise ValueError('Corner margins must be between 0 and 300')
+    intro_artwork = intro_countdown.reference_logo_filter(INTRO_DELAY,FS*intro_scale,countdown_settings['countdown_style'],countdown_settings['countdown_colour'])
+    intro_repeat = f'loop=loop=-1:size=1:start=0,setpts=N/({FPS}*TB),trim=duration={INTRO_DELAY:g}'
+    # Evaluate the closing ring on every frame, including the circle style.
+    intro_chain = f'{intro_repeat},{intro_artwork}'
     filter_graph = background_filter + media_chains + (
-        f"[2:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/({FPS}*TB),trim=duration={INTRO_DELAY:g},{intro_countdown.reference_logo_filter(INTRO_DELAY,FS*intro_scale,countdown_settings['countdown_style'],countdown_settings['countdown_colour'])}[intrologo];"
-        f"[{corner_index}:v]format=rgba,loop=loop=-1:size=1:start=0,setpts=N/({FPS}*TB),scale={px(180*FS)}:-1[cornerlogo];"
+        f"[2:v]format=rgba,{intro_chain}[intrologo];"
+        f"[{corner_index}:v]format=rgba,scale={px(180*FS)}:-1,loop=loop=-1:size=1:start=0,setpts=N/({FPS}*TB)[cornerlogo];"
         f"[{background_label}][intrologo]overlay=x='{num(W/2)}-w/2':y='{num(330*SY)}-h/2':enable='lt(t,{INTRO_DELAY:g})'[opening];"
         f"[opening][cornerlogo]overlay=W-w-{px(corner_margin_x*FS)}:{px(corner_margin_y*FS)}:enable='gte(t,{INTRO_DELAY:g})',subtitles='{ass_filter}'[v];"
         + audio_graph(round(INTRO_DELAY*1000))

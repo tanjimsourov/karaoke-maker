@@ -1,0 +1,21 @@
+services:
+  content-checker:
+    build:
+      context: .
+      dockerfile: Dockerfile.content-checker
+    gpus: all
+    restart: "no"
+    init: true
+    environment:
+      HF_HUB_DISABLE_TELEMETRY: "1"
+    volumes:
+      - ${CONTENT_SOURCE_DIR:-./inputs}:/app/inputs:ro
+      - ${CONTENT_MODELS_DIR:-./models}:/app/models
+      - ${CONTENT_REPORTS_DIR:-./reports/library-analysis}:/app/reports/library-analysis
+      - ${CONTENT_TEMP_DIR:-./tmp/library-analysis}:/app/tmp/library-analysis
+      - ./config:/app/config
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "2"

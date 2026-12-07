@@ -1,0 +1,85 @@
+{
+  "version": "proposal-1",
+  "description": "Proposed Local Hero candidate taxonomy for calibration. Labels are suggestions, not confirmed assignments.",
+  "groups": {
+    "genres": [
+      {"id":"pop","label":"Pop","prompt":"This is a recording of pop music."},
+      {"id":"rock","label":"Rock","prompt":"This is a recording of rock music."},
+      {"id":"electronic","label":"Electronic","prompt":"This is a recording of electronic dance music."},
+      {"id":"hip_hop","label":"Hip hop","prompt":"This is a recording of hip hop and rap music."},
+      {"id":"rnb","label":"R&B","prompt":"This is a recording of rhythm and blues music."},
+      {"id":"soul_funk","label":"Soul / Funk","prompt":"This is a recording of soul and funk music."},
+      {"id":"jazz","label":"Jazz","prompt":"This is a recording of jazz music."},
+      {"id":"blues","label":"Blues","prompt":"This is a recording of blues music."},
+      {"id":"country","label":"Country","prompt":"This is a recording of country music."},
+      {"id":"folk","label":"Folk","prompt":"This is a recording of acoustic folk music."},
+      {"id":"reggae","label":"Reggae","prompt":"This is a recording of reggae music."},
+      {"id":"latin","label":"Latin","prompt":"This is a recording of Latin music."},
+      {"id":"classical","label":"Classical","prompt":"This is a recording of classical music."},
+      {"id":"world","label":"World / Traditional","prompt":"This is a recording of traditional folk music from around the world."},
+      {"id":"soundtrack","label":"Soundtrack / Score","prompt":"This is a recording of cinematic film score music."}
+    ],
+    "subgenres": [
+      {"id":"dance_pop","label":"Dance pop","parent_ids":["pop","electronic"],"prompt":"This is a dance pop song."},
+      {"id":"synth_pop","label":"Synth pop","parent_ids":["pop","electronic"],"prompt":"This is a synth pop song."},
+      {"id":"indie_pop","label":"Indie pop","parent_ids":["pop"],"prompt":"This is an indie pop song."},
+      {"id":"soft_rock","label":"Soft rock","parent_ids":["rock"],"prompt":"This is a soft rock song."},
+      {"id":"alternative_rock","label":"Alternative rock","parent_ids":["rock"],"prompt":"This is an alternative rock song."},
+      {"id":"hard_rock","label":"Hard rock","parent_ids":["rock"],"prompt":"This is a hard rock song."},
+      {"id":"metal","label":"Metal","parent_ids":["rock"],"prompt":"This is a heavy metal song."},
+      {"id":"punk","label":"Punk","parent_ids":["rock"],"prompt":"This is a punk rock song."},
+      {"id":"indie_rock","label":"Indie rock","parent_ids":["rock"],"prompt":"This is an indie rock song."},
+      {"id":"house","label":"House","parent_ids":["electronic"],"prompt":"This is house dance music."},
+      {"id":"techno","label":"Techno","parent_ids":["electronic"],"prompt":"This is techno dance music."},
+      {"id":"trance","label":"Trance","parent_ids":["electronic"],"prompt":"This is trance dance music."},
+      {"id":"drum_bass","label":"Drum and bass","parent_ids":["electronic"],"prompt":"This is drum and bass music."},
+      {"id":"ambient","label":"Ambient","parent_ids":["electronic"],"prompt":"This is ambient electronic music."},
+      {"id":"disco","label":"Disco","parent_ids":["electronic","soul_funk"],"prompt":"This is disco dance music."},
+      {"id":"trap","label":"Trap","parent_ids":["hip_hop"],"prompt":"This is trap hip hop music."},
+      {"id":"boom_bap","label":"Boom bap","parent_ids":["hip_hop"],"prompt":"This is boom bap hip hop music."},
+      {"id":"contemporary_rnb","label":"Contemporary R&B","parent_ids":["rnb"],"prompt":"This is contemporary R and B music."},
+      {"id":"neo_soul","label":"Neo soul","parent_ids":["rnb","soul_funk"],"prompt":"This is neo soul music."},
+      {"id":"jazz_funk","label":"Jazz funk","parent_ids":["jazz","soul_funk"],"prompt":"This is jazz funk music."},
+      {"id":"country_pop","label":"Country pop","parent_ids":["country","pop"],"prompt":"This is a country pop song."},
+      {"id":"folk_rock","label":"Folk rock","parent_ids":["folk","rock"],"prompt":"This is a folk rock song."},
+      {"id":"dancehall","label":"Dancehall","parent_ids":["reggae"],"prompt":"This is dancehall reggae music."},
+      {"id":"reggaeton","label":"Reggaeton","parent_ids":["latin","hip_hop"],"prompt":"This is reggaeton music."},
+      {"id":"salsa","label":"Salsa","parent_ids":["latin"],"prompt":"This is salsa dance music."}
+    ],
+    "moods": [
+      {"id":"mood_happy","label":"Happy","prompt":"This music sounds happy and cheerful."},
+      {"id":"mood_sad","label":"Sad","prompt":"This music sounds sad and melancholic."},
+      {"id":"mood_calm","label":"Calm","prompt":"This music sounds calm and relaxing."},
+      {"id":"mood_romantic","label":"Romantic","prompt":"This music sounds romantic and tender."},
+      {"id":"mood_dark","label":"Dark","prompt":"This music sounds dark and ominous."},
+      {"id":"mood_angry","label":"Angry","prompt":"This music sounds angry and aggressive."},
+      {"id":"mood_playful","label":"Playful","prompt":"This music sounds playful and humorous."},
+      {"id":"mood_triumphant","label":"Triumphant","prompt":"This music sounds triumphant and uplifting."}
+    ],
+    "energy": [
+      {"id":"energy_low","label":"Low energy","prompt":"This music sounds gentle and low in energy."},
+      {"id":"energy_medium","label":"Medium energy","prompt":"This music sounds moderately energetic."},
+      {"id":"energy_high","label":"High energy","prompt":"This music sounds energetic and intense."}
+    ],
+    "danceability": [
+      {"id":"danceability_low","label":"Low danceability","prompt":"This music is difficult to dance to with an irregular or absent dance rhythm."},
+      {"id":"danceability_medium","label":"Medium danceability","prompt":"This music has a moderately danceable rhythm."},
+      {"id":"danceability_high","label":"High danceability","prompt":"This music has a strong danceable groove."}
+    ],
+    "vocals": [
+      {"id":"vocals_instrumental","label":"Instrumental","prompt":"This is instrumental music with no singing or speaking."},
+      {"id":"vocals_singing","label":"Singing","prompt":"This is music with sung vocals."},
+      {"id":"vocals_spoken_rap","label":"Spoken / Rap vocals","prompt":"This is music with spoken or rapped vocals."}
+    ],
+    "instruments": [
+      {"id":"instrument_acoustic_guitar","label":"Acoustic guitar","prompt":"The music prominently features an acoustic guitar."},
+      {"id":"instrument_electric_guitar","label":"Electric guitar","prompt":"The music prominently features an electric guitar."},
+      {"id":"instrument_piano","label":"Piano","prompt":"The music prominently features a piano."},
+      {"id":"instrument_synthesizer","label":"Synthesizer","prompt":"The music prominently features a synthesizer."},
+      {"id":"instrument_drum_kit","label":"Drum kit","prompt":"The music prominently features a drum kit."},
+      {"id":"instrument_strings","label":"Strings","prompt":"The music prominently features orchestral string instruments."},
+      {"id":"instrument_brass","label":"Brass","prompt":"The music prominently features brass instruments."},
+      {"id":"instrument_percussion","label":"Percussion","prompt":"The music prominently features hand percussion instruments."}
+    ]
+  }
+}

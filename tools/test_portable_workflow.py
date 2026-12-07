@@ -225,6 +225,7 @@ class PortableTests(unittest.TestCase):
             validation={'output':str(video),'sha256':digest(video)}
             save(folder/'full-review.json',{'fingerprint':{'fixture':True}})
             with patch('workflow.preflight'),patch('workflow.context',return_value=cfg), \
+                 patch('delivery_verification.require_approved'), \
                  patch('workflow.require_lyrics'),patch('workflow.separation_guard.validate'), \
                  patch('workflow.fingerprint',return_value={'fixture':True}), \
                  patch('workflow.verify_preview',return_value=validation),patch.object(workflow,'OUT',root/'out'):
