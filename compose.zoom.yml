@@ -1,0 +1,48 @@
+services:
+  zoom-converter:
+    build:
+      context: .
+      dockerfile: Dockerfile.zoom
+    image: smc-zoom-converter:local
+    restart: unless-stopped
+    environment:
+      KARAOKE_INPUT_DIR: /media
+      KARAOKE_SERVER_OUTPUT_DIR: /media/karaoke
+      KARAOKE_SOURCE_TYPE: zoom
+      KARAOKE_LANGUAGE: en
+      KARAOKE_SCREEN_PROFILE: white-blue
+      KARAOKE_BACKGROUND: auto
+      KARAOKE_STILL_FIT: stretch
+      KARAOKE_DELIVERY_MODE: automatic
+      KARAOKE_SERVER_WORKERS: "1"
+      KARAOKE_SERVER_PARALLEL: "0"
+      KARAOKE_SERVER_THREADS: "2"
+      KARAOKE_OCR_WORKERS: "1"
+      KARAOKE_SETTLE_SECONDS: "30"
+      KARAOKE_ZOOM_POLL_SECONDS: "60"
+      KARAOKE_CLEANUP_AFTER_RUN: "0"
+      KARAOKE_ALLOW_MODEL_DOWNLOAD: "1"
+      CONTENT_CHECKER_DISABLED: "1"
+      KARAOKE_COUNTDOWN_STYLE: arc
+      KARAOKE_COUNTDOWN_COLOUR: "#BB3794"
+    volumes:
+      - type: bind
+        source: 'D:/Application/Website/ftpPrivate/Karaoke/Zoom'
+        target: /media
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: 'D:/editorBackend/zoom_converter/out'
+        target: /media/karaoke
+        bind:
+          create_host_path: false
+      - type: bind
+        source: 'D:/editorBackend/zoom_converter/docker-data/models'
+        target: /app/models
+      - type: bind
+        source: 'D:/editorBackend/zoom_converter/docker-data/work'
+        target: /app/work
+      - type: bind
+        source: 'D:/editorBackend/zoom_converter/docker-data/tmp'
+        target: /app/tmp

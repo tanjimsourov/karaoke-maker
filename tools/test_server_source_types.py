@@ -11,6 +11,17 @@ import server_batch as server
 
 
 class SourceTypeTests(unittest.TestCase):
+    def test_zoom_uses_all_six_backgrounds_consistently(self):
+        with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'KARAOKE_BACKGROUND':'auto'}):
+            root=Path(d)
+            choices=[]
+            for index in range(120):
+                source=root/f'Artist - Song {index}.mp4'
+                job=server.make_job(source,'en','htdemucs',2,'zoom')
+                choices.append(Path(job['background']).name)
+                self.assertEqual(job['background'],server.make_job(source,'en','htdemucs',2,'zoom')['background'])
+            self.assertEqual(set(choices),{f'{index}.jpeg' for index in range(1,7)})
+
     def test_mp3_discovery_recurses_and_excludes_output(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);out=root/'karaoke';out.mkdir();(root/'nested').mkdir()
@@ -26,7 +37,8 @@ class SourceTypeTests(unittest.TestCase):
                     source=root/('Artist - Song'+extension);source.write_bytes(b'media')
                     job=server.make_job(source,'en','htdemucs',2,kind)
                     self.assertEqual(job['mode'],mode)
-                    self.assertEqual(job['background'],'original' if kind=='mp4' else str(image))
+                    expected=server.zoom_background(source) if kind=='zoom' else ('original' if kind=='mp4' else str(image))
+                    self.assertEqual(job['background'],expected)
                     self.assertEqual(job['render']['fps'],30 if kind=='mp3' else 'source')
                     if kind=='singking':self.assertEqual(job['screen_profile'],'white-magenta')
 

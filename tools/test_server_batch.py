@@ -41,6 +41,23 @@ class ServerTests(unittest.TestCase):
             self.assertFalse(list((root/'reports').glob('*.job.json')))
             self.assertEqual(source.read_bytes(),b'input')
 
+    def test_failed_zoom_keeps_song_work_for_review(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d);(root/'tools').mkdir();media=root/'media';media.mkdir()
+            source=media/'Artist - Song.mp4';source.write_bytes(b'input')
+            (root/'karaoke.py').write_text(
+                "import os,pathlib\np=pathlib.Path(os.environ['TMPDIR']);"
+                "(p/'ocr-progress').write_bytes(b'partial');raise SystemExit(2)\n")
+            args=argparse.Namespace(language='en',model='htdemucs',threads=2,
+                retry_failed=False,parallel=False,cleanup_song=True,source_type='zoom')
+            with patch.object(server,'ROOT',root),patch.dict(os.environ,{'KARAOKE_BACKGROUND':'original'}), \
+                    patch('workflow.normalize',return_value=({},root/'work/test-job')):
+                self.assertEqual(server.run_one(source,media,media/'karaoke',root/'reports',args),'skipped_invalid')
+            folders=list((root/'work/server-jobs').iterdir())
+            self.assertEqual(len(folders),1)
+            self.assertEqual((folders[0]/'tmp/ocr-progress').read_bytes(),b'partial')
+            self.assertEqual(source.read_bytes(),b'input')
+
     def test_six_workers_fill_and_drain_queue(self):
         import threading
         barrier=threading.Barrier(6);lock=threading.Lock()

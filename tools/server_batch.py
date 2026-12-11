@@ -45,6 +45,15 @@ def discover(root, output, settle=30, source_type=None):
             if p.resolve().is_relative_to(output):continue
             if p.stat().st_size and time.time()-p.stat().st_mtime>=settle:yield p
 
+def zoom_background(source):
+    """Choose one of the six branded stills, consistently for each source."""
+    folder=ROOT/'assets'/'audio-bg'
+    candidates=[folder/f'{number}.jpeg' for number in range(1,7)]
+    missing=[path for path in candidates if not path.is_file()]
+    if missing:raise ValueError('Missing Zoom backgrounds: '+', '.join(map(str,missing)))
+    slot=int.from_bytes(hashlib.sha256(str(source.resolve()).encode('utf-8')).digest()[:8],'big')%len(candidates)
+    return str(candidates[slot].resolve())
+
 def make_job(source, language, model, threads, source_type=None):
     kind=source_kind(source_type)
     artist, separator, title=source.stem.partition(' - ')
@@ -58,7 +67,7 @@ def make_job(source, language, model, threads, source_type=None):
     if screen and language=='auto':raise ValueError('Set a fixed language for Zoom/Sing King screen lyrics')
     background=os.getenv('KARAOKE_BACKGROUND','auto')
     if background=='auto':
-        background=os.getenv('KARAOKE_AUDIO_BACKGROUND','assets/audio-bg/6.jpeg') if kind!='mp4' else 'original'
+        background=zoom_background(source) if kind=='zoom' else (os.getenv('KARAOKE_AUDIO_BACKGROUND','assets/audio-bg/6.jpeg') if kind!='mp4' else 'original')
     if kind=='mp3' and background=='original':raise ValueError('MP3 needs an image/video background')
     if background!='original':
         path=Path(background).expanduser()
@@ -257,9 +266,12 @@ def run_one(source, root, output, report_dir, args):
         return 'failed'
     finally:
         record['finished']=time.time();write_json(receipt_path,record)
-        if getattr(args,'cleanup_song',True):
+        # Zoom OCR work is useful for correcting failed or review-needed songs.
+        # Remove it only after a published export passes the checksum check.
+        successful=record['status'] in ('exported','draft_exported','verified_exported')
+        if getattr(args,'cleanup_song',True) and (successful or source_kind(getattr(args,'source_type',None))!='zoom'):
             from song_cleanup import remove_generated
-            if record['status'] in ('exported','draft_exported','verified_exported'):
+            if successful:
                 if sha(destination)!=record['output_sha256']:raise ValueError('Published file changed before cleanup')
             remove_generated(runtime,ROOT/'work/server-jobs',[source,destination])
             for path in (report_dir/(identity+'.job.json'),report_dir/(identity+'.log')):

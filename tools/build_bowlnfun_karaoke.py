@@ -540,7 +540,9 @@ background_is_video = Path(background).suffix.lower() in (".mp4", ".mov", ".webm
 if not background_is_video:
     # Preserve the entire still image. Fill/crop removes heads on portrait photos.
     fit = f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1"
-    if os.environ.get('KARAOKE_STILL_FIT') == 'cover-top':
+    if os.environ.get('KARAOKE_STILL_FIT') == 'stretch':
+        fit = f"scale={W}:{H},setsar=1"
+    elif os.environ.get('KARAOKE_STILL_FIT') == 'cover-top':
         fit = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}:(iw-ow)/2:0,setsar=1"
 if background_is_video:
     fit = f"fps={FPS}," + fit

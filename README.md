@@ -1,5 +1,9 @@
 # SMC Karaoke Pro
 
+For the dedicated Zoom-only Docker deployment using the Windows server input
+and output folders, see [ZOOM_DOCKER_SERVER.md](ZOOM_DOCKER_SERVER.md). Build it
+with `compose.zoom.yml`; the general-purpose Compose files serve other modes.
+
 The maintained entry point is **`karaoke.py`**. This project contains the existing
 ten-stage processing workflow, portable runtime configuration, residual-voice
 and audio-loss screening, bounded alternative-model retries, comparison clips,
